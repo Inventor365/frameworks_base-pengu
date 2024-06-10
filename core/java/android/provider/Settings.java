@@ -7679,6 +7679,12 @@ public final class Settings {
         public static final String LOCKSCREEN_SHOW_CARRIER = "lockscreen_show_carrier";
 
         /**
+         * Ignore app requests to dim the wallpaper; forces the wallpaper dim to 0
+         * @hide
+         */
+        public static final String BLOCK_WALLPAPER_DIMMING = "block_wallpaper_dimming";
+
+        /**
          * Whether to center align lockscreen notification icons
          * @hide
          */
