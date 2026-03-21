@@ -271,4 +271,5 @@
 
     <!-- Data disabled icon -->
     <string name="data_disabled_icon_title">Data disabled icon</string>
+    <string name="status_bar_wifi_standard">Wifi Standard</string>
 </resources>
