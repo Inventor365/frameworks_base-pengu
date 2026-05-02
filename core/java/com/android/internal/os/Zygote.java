@@ -884,6 +884,7 @@ public final class Zygote {
                 } finally {
                     IoUtils.closeQuietly(writePipe);
                 }
+                IoUtils.closeQuietly(sessionSocket);
             }
 
             specializeAppProcess(args.mUid, args.mGid, args.mGids,
