@@ -7679,6 +7679,12 @@ public final class Settings {
         public static final String LOCKSCREEN_SHOW_CARRIER = "lockscreen_show_carrier";
 
         /**
+         * Whether to center align lockscreen notification icons
+         * @hide
+         */
+        public static final String NOTIFICATION_ICONS_CENTER_ALIGNED = "notification_icons_center_aligned";
+
+        /**
          * Whether to override carrier text with custom text
          * @hide
          */
