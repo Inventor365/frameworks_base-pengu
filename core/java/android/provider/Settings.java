@@ -15049,6 +15049,12 @@ public final class Settings {
         public static final String PULSE_HEIGHT_MULTIPLIER = "pulse_height_multiplier";
 
         /**
+         * Persisted original and applied standby buckets for idle-manager recovery.
+         * @hide
+         */
+        public static final String IDLE_MANAGER_BUCKET_STATE = "idle_manager_bucket_state";
+
+        /**
          * @hide
          */
         public static final String PULSE_CUSTOM_COLOR = "pulse_custom_color";
