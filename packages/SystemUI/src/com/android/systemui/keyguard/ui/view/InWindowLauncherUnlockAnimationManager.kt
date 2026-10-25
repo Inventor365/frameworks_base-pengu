@@ -65,6 +65,8 @@ constructor(
     private var handedOffCustomClock: ClockStyle? = null
     private var handedOffAlpha = 1f
 
+    private var launcherAnimationBound = false
+
     /**
      * The smartspace view on the lockscreen. This is used to perform the shared element animation
      * between the lockscreen smartspace and the launcher one.
@@ -101,7 +103,10 @@ constructor(
         launcherAnimationController = launcherController
 
         // Bind once we have a launcher controller.
-        InWindowLauncherAnimationViewBinder.bind(viewModel, this, scope)
+        if (!launcherAnimationBound) {
+            launcherAnimationBound = true
+            InWindowLauncherAnimationViewBinder.bind(viewModel, this, scope)
+        }
     }
 
     /**
