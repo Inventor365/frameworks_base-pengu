@@ -1730,6 +1730,15 @@ public final class SystemServer implements Dumpable {
                 t.traceEnd();
             }
 
+            t.traceBegin("StartOptimizationManagerService");
+            try {
+                ServiceManager.addService(Context.OPTIMIZATION_SERVICE,
+                        new com.android.server.os.OptimizationManagerService(mSystemContext));
+            } catch (Throwable e) {
+                reportWtf("starting OptimizationManagerService", e);
+            }
+            t.traceEnd();
+
             t.traceBegin("StartPowerInsightService");
             try {
                 ServiceManager.addService(Context.POWER_INSIGHT_SERVICE,

@@ -6329,6 +6329,12 @@ public abstract class Context {
     public static final String OBSCURA_SERVICE = "obscura";
 
     /**
+     * App compilation controls for Penguin Laboratory.
+     * @hide
+     */
+    public static final String OPTIMIZATION_SERVICE = "optimization";
+
+    /**
      * Use with {@link #getSystemService(String)} to retrieve a {@link android.app.role.RoleManager}
      * for managing roles.
      *
