@@ -73,6 +73,44 @@ object CosFeatures {
         }
 }
 
+/** qs_panel_style value of the Lunaris style, which switches panels sideways like COS. */
+const val LUNARIS_QS_PANEL_STYLE = 7
+
+private var sidewaysShade: StateFlow<Boolean>? = null
+
+/**
+ * Whether Quick Settings and the notifications switch sideways (Swipe.Start / Swipe.End) instead
+ * of by pulling down again: on with the COS shade, and with the Lunaris Quick Settings style.
+ */
+fun sidewaysShadeState(context: Context): StateFlow<Boolean> =
+    synchronized(CosFeatures) {
+        sidewaysShade
+            ?: run {
+                val app = context.applicationContext
+                val resolver = app.contentResolver
+                fun read(): Boolean =
+                    CosFeatures.isOn(app, CosFeature.Shade) ||
+                        Settings.Secure.getInt(resolver, "qs_panel_style", 1) ==
+                            LUNARIS_QS_PANEL_STYLE
+                MutableStateFlow(read()).also { flow ->
+                    val observer =
+                        object : ContentObserver(Handler(Looper.getMainLooper())) {
+                            override fun onChange(selfChange: Boolean) {
+                                flow.value = read()
+                            }
+                        }
+                    for (key in listOf(CosFeature.ALL, CosFeature.Shade.key, "qs_panel_style")) {
+                        resolver.registerContentObserver(
+                            Settings.Secure.getUriFor(key),
+                            false,
+                            observer,
+                        )
+                    }
+                    sidewaysShade = flow
+                }
+            }
+    }
+
 @Composable
 fun rememberCosFeature(feature: CosFeature): Boolean {
     val on by CosFeatures.state(LocalContext.current, feature).collectAsState()

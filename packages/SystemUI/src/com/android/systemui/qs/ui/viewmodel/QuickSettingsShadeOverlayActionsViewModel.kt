@@ -49,7 +49,10 @@ constructor(
 ) : UserActionsViewModel() {
 
     override suspend fun hydrateActions(setActions: (Map<UserAction, UserActionResult>) -> Unit) {
-        combine(editModeViewModel.isEditing, CosFeatures.state(context, CosFeature.Shade)) {
+        combine(
+                editModeViewModel.isEditing,
+                com.android.systemui.penguin.sidewaysShadeState(context),
+            ) {
                 isEditing,
                 cosShade ->
                 val hideQuickSettings = HideOverlay(Overlays.QuickSettingsShade)

@@ -41,7 +41,7 @@ class NotificationsShadeOverlayActionsViewModel
 constructor(@Application private val context: Context) : UserActionsViewModel() {
 
     override suspend fun hydrateActions(setActions: (Map<UserAction, UserActionResult>) -> Unit) {
-        CosFeatures.state(context, CosFeature.Shade).collect { cosShade ->
+        com.android.systemui.penguin.sidewaysShadeState(context).collect { cosShade ->
             setActions(actions(cosShade))
         }
     }
