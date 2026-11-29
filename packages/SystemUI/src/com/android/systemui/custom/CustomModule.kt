@@ -28,6 +28,7 @@ import com.android.systemui.qs.tiles.CaffeineTile
 import com.android.systemui.qs.tiles.DataSwitchTile
 import com.android.systemui.qs.tiles.FPSInfoTile
 import com.android.systemui.qs.tiles.HeadsUpTile
+import com.android.systemui.qs.tiles.VoiceIsolationTile
 import com.android.systemui.qs.tiles.LocaleTile
 import com.android.systemui.qs.tiles.PreferredNetworkTile
 import com.android.systemui.qs.tiles.SleepModeTile
@@ -97,6 +98,12 @@ interface CustomModule {
     @StringKey(HeadsUpTile.TILE_SPEC)
     fun bindHeadsUpTile(headsUpTile: HeadsUpTile): QSTileImpl<*>
 
+    /** Inject VoiceIsolationTile into tileMap in QSModule */
+    @Binds
+    @IntoMap
+    @StringKey(VoiceIsolationTile.TILE_SPEC)
+    fun bindVoiceIsolationTile(voiceIsolationTile: VoiceIsolationTile): QSTileImpl<*>
+
     /** Inject LocaleTile into tileMap in QSModule */
     @Binds
     @IntoMap
@@ -160,6 +167,7 @@ interface CustomModule {
         const val DATA_SWITCH_TILE_SPEC = "data_switch"
         const val FPS_INFO_TILE_SPEC = "fpsinfo"
         const val HEADS_UP_TILE_SPEC = "heads_up"
+        const val VOICE_ISOLATION_TILE_SPEC = "voice_isolation"
         const val LOCALE_TILE_SPEC = "locale"
         const val PREFERRED_NETWORK_TILE_SPEC = "preferred_network"
         const val SLEEP_MODE_TILE_SPEC = "sleep_mode"
@@ -258,6 +266,21 @@ interface CustomModule {
                     ),
                 instanceId = uiEventLogger.getNewInstanceId(),
                 category = TileCategory.ACCESSIBILITY,
+            )
+
+        @Provides
+        @IntoMap
+        @StringKey(VOICE_ISOLATION_TILE_SPEC)
+        fun provideVoiceIsolationTileConfig(uiEventLogger: QsEventLogger): QSTileConfig =
+            QSTileConfig(
+                tileSpec = TileSpec.create(VOICE_ISOLATION_TILE_SPEC),
+                uiConfig =
+                    QSTileUIConfig.Resource(
+                        iconRes = R.drawable.qs_mic_access_on,
+                        labelRes = R.string.quick_settings_voice_isolation_label
+                    ),
+                instanceId = uiEventLogger.getNewInstanceId(),
+                category = TileCategory.UTILITIES,
             )
 
         @Provides
