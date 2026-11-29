@@ -3301,6 +3301,9 @@ public class ActivityManagerService extends IActivityManager.Stub
         }
     }
 
+    private static final ThreadLocal<Boolean> sInRemoteTransact =
+            ThreadLocal.withInitial(() -> Boolean.FALSE);
+
     @Override
     public boolean onTransact(int code, Parcel data, Parcel reply, int flags)
             throws RemoteException {
@@ -3335,6 +3338,8 @@ public class ActivityManagerService extends IActivityManager.Stub
                 data2.recycle();
             }
         }
+        final boolean prevRemote = sInRemoteTransact.get();
+        sInRemoteTransact.set(Boolean.TRUE);
         try {
             return super.onTransact(code, data, reply, flags);
         } catch (RuntimeException e) {
@@ -3349,6 +3354,8 @@ public class ActivityManagerService extends IActivityManager.Stub
                         + " TRANS:" + code, e);
             }
             throw e;
+        } finally {
+            sInRemoteTransact.set(prevRemote);
         }
     }
 
@@ -7146,6 +7153,11 @@ public class ActivityManagerService extends IActivityManager.Stub
     public int checkPermissionForDevice(@PermissionName String permission, int pid, int uid,
             int deviceId) {
         if (permission == null) {
+            return PackageManager.PERMISSION_DENIED;
+        }
+        if (sInRemoteTransact.get() && mPackageManagerInt != null
+                && com.android.server.pm.AppsFilterBase.shouldHideUidPermissions(
+                        mPackageManagerInt.snapshot(), Binder.getCallingUid(), uid)) {
             return PackageManager.PERMISSION_DENIED;
         }
         return checkComponentPermission(permission, pid, uid, deviceId, -1, true);

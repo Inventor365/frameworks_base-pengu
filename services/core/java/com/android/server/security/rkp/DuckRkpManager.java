@@ -72,6 +72,7 @@ public final class DuckRkpManager {
     private int mFailures;
     private boolean mAutomaticPaused;
     private boolean mWaitingForNetwork;
+    private boolean mAlarmScheduled;
     private long mGeneration;
     private long mRevision;
     private long mStartedAt;
@@ -122,9 +123,12 @@ public final class DuckRkpManager {
                 mFailure = saved.getString("error");
                 mDetail = saved.getInt("detail");
                 if (mAutomaticPaused && (mFailure.equals("hal_unsupported")
-                        || mFailure.equals("hal_rejected")) && DuckRkpNative.available()) {
+                        || mFailure.equals("hal_rejected")
+                        || (mFailure.equals("http_error") && mDetail == 444))
+                        && DuckRkpNative.available()) {
                     mAutomaticPaused = false;
                     mFailure = "";
+                    mDetail = 0;
                     mFailures = 0;
                     mNextAttempt = 0;
                 }
@@ -174,8 +178,9 @@ public final class DuckRkpManager {
         state.putBoolean("automatic_paused", mAutomaticPaused);
         state.putBoolean("waiting_for_network", mWaitingForNetwork);
         state.putLong("revision", mRevision);
+        long cooldownMs = mFailure.isEmpty() ? COOLDOWN_MS : 5000;
         state.putLong("retry_after_ms", Math.max(0,
-                COOLDOWN_MS - (SystemClock.elapsedRealtime() - mLastAttempt)));
+                cooldownMs - (SystemClock.elapsedRealtime() - mLastAttempt)));
         state.putString("stage", mStage);
         state.putString("error", mBusy && SystemClock.elapsedRealtime() - mStartedAt >= TIMEOUT_MS
                 ? "timeout" : mFailure);
@@ -189,6 +194,11 @@ public final class DuckRkpManager {
         }
         putEnabled(enabled);
         cancelProvisioning();
+        if (enabled) {
+            mAutomaticPaused = false;
+            mFailures = 0;
+            mNextAttempt = 0;
+        }
         if (!mAutomaticPaused) mFailure = "";
         saveAutomaticState();
         requestSchedule();
@@ -204,7 +214,8 @@ public final class DuckRkpManager {
             throw new IllegalStateException("Device RKP is disabled");
         }
         long now = SystemClock.elapsedRealtime();
-        if (mBusy || now - mLastAttempt < COOLDOWN_MS) {
+        long cooldownMs = (manual && !mFailure.isEmpty()) ? 5000 : COOLDOWN_MS;
+        if (mBusy || now - mLastAttempt < cooldownMs) {
             throw new IllegalStateException("An RKP request is active or was attempted recently");
         }
         if (manual) mFailures = 0;
@@ -395,7 +406,10 @@ public final class DuckRkpManager {
     }
 
     private synchronized void scheduleAutomatic() {
-        mAlarms.cancel(mAutomatic);
+        if (mAlarmScheduled) {
+            mAlarms.cancel(mAutomatic);
+            mAlarmScheduled = false;
+        }
         mNextAutomaticAt = 0;
         mWaitingForNetwork = false;
         try {
@@ -423,6 +437,7 @@ public final class DuckRkpManager {
             mNextAutomaticAt = due;
             mAlarms.setWindow(AlarmManager.RTC, due, ALARM_WINDOW_MS,
                     TAG, mAutomatic, mHandler);
+            mAlarmScheduled = true;
         } catch (RuntimeException e) {
             mAutomaticPaused = true;
             mFailure = "settings_unavailable";
@@ -465,14 +480,18 @@ public final class DuckRkpManager {
 
     static boolean isRetryable(String error, int detail) {
         return "network_error".equals(error) || "hal_unavailable".equals(error)
+                || "native_unavailable".equals(error) || "native_transport".equals(error)
+                || "native_timeout".equals(error)
                 || ("http_error".equals(error)
                     && (detail == 408 || detail == 429 || (detail >= 500 && detail <= 599)));
     }
 
     public synchronized String getKeybox() {
         if (!masterEnabled()) return null;
-        String imported = importedKeybox();
-        if (imported != null && !imported.isEmpty()) return imported;
+        String stored = importedKeybox();
+        if (stored != null && !stored.isEmpty() && (!isEnabled() || hasImportedKeybox())) {
+            return stored;
+        }
         if (!isEnabled() || mExpiresAt <= System.currentTimeMillis()) return null;
         return mGenerated;
     }
@@ -482,9 +501,14 @@ public final class DuckRkpManager {
                 Settings.Secure.SPOOF_TRICKYSTORE_KEYBOX, UserHandle.USER_SYSTEM);
     }
 
+    /**
+     * Only a keybox the user imported blocks device RKP. A keybox without the user source
+     * was fetched in the background (AxSpoofManager) and is replaced, not protected.
+     */
     private boolean hasImportedKeybox() {
         String value = importedKeybox();
-        return value != null && !value.isEmpty();
+        return value != null && !value.isEmpty() && "user".equals(
+                Settings.Secure.getStringForUser(mResolver, SOURCE_KEY, UserHandle.USER_SYSTEM));
     }
 
     private boolean isEnabled() {
