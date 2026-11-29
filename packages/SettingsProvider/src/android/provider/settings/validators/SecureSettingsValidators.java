@@ -611,5 +611,32 @@ public class SecureSettingsValidators {
         VALIDATORS.put(Secure.TORCH_DOUBLE_TAP_POWER_GESTURE_ENABLED, BOOLEAN_VALIDATOR);
         VALIDATORS.put(Secure.TORCH_LONG_PRESS_POWER, BOOLEAN_VALIDATOR);
         VALIDATORS.put(Secure.USER_ACTIVITY_END_TIME, NONE_NEGATIVE_LONG_VALIDATOR);
+        VALIDATORS.put(Secure.ADVANCED_APP_SPOOF_CONFIG, ANY_STRING_VALIDATOR);
+        VALIDATORS.put(Secure.SPOOF_PIF_CONFIG, ANY_STRING_VALIDATOR);
+        VALIDATORS.put(Secure.SPOOF_PIF_PHOTOS, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(Secure.SPOOF_GAMEPROPS_CONFIG, ANY_STRING_VALIDATOR);
+        VALIDATORS.put(Secure.SPOOF_TRICKYSTORE_TARGET, ANY_STRING_VALIDATOR);
+        VALIDATORS.put(Secure.SPOOF_TRICKYSTORE_KEYBOX, ANY_STRING_VALIDATOR);
+        VALIDATORS.put(Secure.SPOOF_DUCK_RKP_ENABLED, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(Secure.SPOOF_TRICKYSTORE_PATCH, ANY_STRING_VALIDATOR);
+        VALIDATORS.put(Secure.PI_PP_SPOOF, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(Secure.PI_TENSOR_SPOOF, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(Secure.PI_VENDING_SPOOF, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(Secure.PI_PHOTOS_SPOOF, BOOLEAN_VALIDATOR);
+        VALIDATORS.put(Secure.PI_SNAPCHAT_SPOOF, BOOLEAN_VALIDATOR);
+        VALIDATORS.put("pi_pp_targets", ANY_STRING_VALIDATOR);
+        VALIDATORS.put("pi_pp_model", ANY_STRING_VALIDATOR);
+        VALIDATORS.put("tensor_targets", ANY_STRING_VALIDATOR);
+        VALIDATORS.put("spoof_pif_last_auto_fetch", ANY_STRING_VALIDATOR);
+        VALIDATORS.put("spoof_trickystore_keybox_source", ANY_STRING_VALIDATOR);
+        VALIDATORS.put("spoof_duck_rkp_auto_state", ANY_STRING_VALIDATOR);
+        VALIDATORS.put("spoof_activated", BOOLEAN_VALIDATOR);
+        VALIDATORS.put("spoof_trickystore_last_revocation_check", ANY_STRING_VALIDATOR);
+        VALIDATORS.put("spoof_trickystore_last_revocation_status", ANY_STRING_VALIDATOR);
+        VALIDATORS.put("spoof_trickystore_last_revocation_reason", ANY_STRING_VALIDATOR);
+        VALIDATORS.put("spoof_trickystore_cached_revoked_serials", ANY_STRING_VALIDATOR);
+        VALIDATORS.put("spoof_trickystore_cached_revoked_at", ANY_STRING_VALIDATOR);
+        VALIDATORS.put("spoof_trickystore_cached_roots", ANY_STRING_VALIDATOR);
+        VALIDATORS.put("spoof_trickystore_roots_cached_at", ANY_STRING_VALIDATOR);
     }
 }

@@ -825,7 +825,6 @@ public abstract class AndroidKeyStoreKeyPairGeneratorSpi extends KeyPairGenerato
         try {
             KeyStoreSecurityLevel iSecurityLevel = mKeyStore.getSecurityLevel(securityLevel);
 
-
             KeyMetadata metadata;
             boolean needGenerate = false;
             boolean needHack = false;
@@ -859,40 +858,14 @@ public abstract class AndroidKeyStoreKeyPairGeneratorSpi extends KeyPairGenerato
                 }
             }
 
-            if (needGenerate) {
+            if (needGenerate || needHack) {
                 metadata = buildSoftwareAttestedKey(
                         descriptor, iSecurityLevel, securityLevel, flags,
                         requesterUid, packages);
             } else {
-                KeyMetadata hardwareMetadata = null;
-                try {
-                    hardwareMetadata = iSecurityLevel.generateKey(descriptor,
-                            mAttestKeyDescriptor,
-                            constructKeyGenerationArguments(), flags, additionalEntropy);
-                } catch (KeyStoreException e) {
-                    if (!needHack) {
-                        throw e;
-                    }
-                    Log.w(TAG, "Hardware key generation failed; falling back to "
-                            + "software keybox for " + mEntryAlias, e);
-                }
-
-                if (needHack
-                        && (hardwareMetadata == null
-                            || hardwareMetadata.certificate == null)) {
-                    Log.i(TAG, "Hardware produced no usable attestation; using "
-                            + "software keybox for " + mEntryAlias);
-                    deleteKeyQuietly(descriptor);
-                    metadata = buildSoftwareAttestedKey(
-                            descriptor, iSecurityLevel, securityLevel, flags,
-                            requesterUid, packages);
-                } else {
-                    metadata = hardwareMetadata;
-                    if (needHack) {
-                        metadata = maybeUpdateAttestedCertificate(
-                                descriptor, metadata, packages);
-                    }
-                }
+                metadata = iSecurityLevel.generateKey(descriptor,
+                        mAttestKeyDescriptor,
+                        constructKeyGenerationArguments(), flags, additionalEntropy);
             }
 
             AndroidKeyStorePublicKey publicKey =
@@ -1121,6 +1094,7 @@ public abstract class AndroidKeyStoreKeyPairGeneratorSpi extends KeyPairGenerato
             }
         }
     }
+
 
     @RequiresPermission(value = android.Manifest.permission.READ_PRIVILEGED_PHONE_STATE,
             conditional = true)
