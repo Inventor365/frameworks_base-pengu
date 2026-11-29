@@ -542,6 +542,11 @@ public class ComputerEngine implements Computer {
         if (UserHandle.getAppId(callingUid) < Process.FIRST_APPLICATION_UID) return false;
         if (Process.isIsolated(callingUid) || Process.isSdkSandboxUid(callingUid)) return false;
         if (PACKAGES_SHOULD_NOT_HIDE.contains(targetPackage)) return false;
+        // Hide internal ParanoidSense face unlock package from non-system third-party apps
+        // while preserving full visibility for BiometricService, Settings, SystemUI, and shell.
+        if ("co.aospa.sense".equals(targetPackage) && !isCallerSystem(callingUid)) {
+            return true;
+        }
 
         int uid = callingUid;
         if (Process.isSdkSandboxUid(uid)) {

@@ -1,5 +1,6 @@
 package android.security.trickystore;
 
+import android.security.pif.PlayIntegritySpoofService;
 import android.util.Log;
 
 import com.android.internal.org.bouncycastle.asn1.ASN1Boolean;
@@ -24,6 +25,7 @@ import com.android.internal.org.bouncycastle.crypto.digests.SHA256Digest;
 import com.android.internal.org.bouncycastle.crypto.params.ECDomainParameters;
 import com.android.internal.org.bouncycastle.crypto.params.ECPrivateKeyParameters;
 import com.android.internal.org.bouncycastle.crypto.params.RSAKeyParameters;
+import com.android.internal.org.bouncycastle.crypto.params.RSAPrivateCrtKeyParameters;
 import com.android.internal.org.bouncycastle.crypto.signers.ECDSASigner;
 import com.android.internal.org.bouncycastle.crypto.signers.RSADigestSigner;
 import com.android.internal.org.bouncycastle.jcajce.provider.asymmetric.ec.BCECPrivateKey;
@@ -46,7 +48,6 @@ import java.security.cert.X509Certificate;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.RSAPrivateCrtKey;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -58,13 +59,43 @@ public final class CertificateHacker {
     private static final String TAG = "CertificateHacker";
 
     private static final Map<String, String> sLeafAlgorithms = new ConcurrentHashMap<>();
+    private static final Map<VerifiedChainKey, Boolean> sVerifiedChains = new ConcurrentHashMap<>();
+    private static final int MAX_VERIFIED_CHAINS = 256;
+
+    private static final class VerifiedChainKey {
+        private final byte[] mLeafEncoded;
+        private final byte[] mIssuerEncoded;
+        private final int mHash;
+
+        VerifiedChainKey(byte[] leafEncoded, byte[] issuerEncoded) {
+            mLeafEncoded = leafEncoded;
+            mIssuerEncoded = issuerEncoded;
+            mHash = 31 * java.util.Arrays.hashCode(leafEncoded)
+                    + java.util.Arrays.hashCode(issuerEncoded);
+        }
+
+        @Override
+        public int hashCode() {
+            return mHash;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof VerifiedChainKey)) return false;
+            VerifiedChainKey other = (VerifiedChainKey) o;
+            return mHash == other.mHash
+                    && java.util.Arrays.equals(mLeafEncoded, other.mLeafEncoded)
+                    && java.util.Arrays.equals(mIssuerEncoded, other.mIssuerEncoded);
+        }
+    }
 
     private CertificateHacker() {}
 
     public static void clearLeafAlgorithms() {
         sLeafAlgorithms.clear();
+        sVerifiedChains.clear();
     }
-
     public static Certificate[] hackCertificateChain(Certificate[] chain) {
         return hackCertificateChain(chain, null);
     }
@@ -84,7 +115,41 @@ public final class CertificateHacker {
                 return chain;
             }
 
-            X509CertificateHolder leafHolder = new X509CertificateHolder(leaf.getEncoded());
+            byte[] leafEncoded = leaf.getEncoded();
+            String algorithm = leaf.getPublicKey().getAlgorithm();
+            KeyBoxManager keyboxManager = TrickyStoreService.getInstance().getKeyBoxManager();
+            KeyBoxManager.KeyBox keybox = keyboxManager.getKeyboxForLeaf(algorithm);
+
+            if (keybox == null) {
+                Log.e(TAG, "No keybox for algorithm: " + algorithm);
+                return chain;
+            }
+
+            // Fast path before any BouncyCastle/ASN.1 parsing: a certificate already
+            // signed by the active keybox must not be re-signed (and cached verified
+            // leaf+issuer pairs avoid repeating ECDSA verification on every retrieval).
+            if (chain.length > 1 && chain[1] instanceof X509Certificate
+                    && keybox.certificates.get(0) instanceof X509Certificate) {
+                byte[] storedIssuerEncoded = keybox.getIssuerEncoded();
+                if (java.util.Arrays.equals(chain[1].getEncoded(), storedIssuerEncoded)) {
+                    VerifiedChainKey cacheKey = new VerifiedChainKey(leafEncoded, storedIssuerEncoded);
+                    if (sVerifiedChains.containsKey(cacheKey)) {
+                        return chain;
+                    }
+                    try {
+                        leaf.verify(((X509Certificate) keybox.certificates.get(0)).getPublicKey());
+                        if (sVerifiedChains.size() >= MAX_VERIFIED_CHAINS) {
+                            sVerifiedChains.clear();
+                        }
+                        sVerifiedChains.put(cacheKey, Boolean.TRUE);
+                        return chain;
+                    } catch (Exception ignored) {
+                        // Issuer appears to match but signature does not.
+                    }
+                }
+            }
+
+            X509CertificateHolder leafHolder = new X509CertificateHolder(leafEncoded);
             Extension extension = leafHolder.getExtension(CertificateGenerator.ATTESTATION_OID);
             ASN1Sequence sequence = ASN1Sequence.getInstance(extension.getExtnValue().getOctets());
             ASN1Encodable[] encodables = sequence.toArray();
@@ -94,11 +159,6 @@ public final class CertificateHacker {
             }
             ASN1Sequence teeEnforced = (ASN1Sequence) encodables[7];
 
-            // Attestation-ID (hardware identity) overrides. Empty here: the leaf's
-            // real BRAND/DEVICE/PRODUCT/MANUFACTURER/MODEL tags pass through untouched.
-            // If a Build-spoof subsystem is added later, populate this map (tag -> UTF-8
-            // bytes) and the drop/re-add logic below keeps the certified identity and the
-            // GMS-visible Build fields in agreement.
             Map<Integer, byte[]> attestationIdOverrides = getAttestationIdOverrides();
 
             ASN1EncodableVector vector = new ASN1EncodableVector();
@@ -121,34 +181,6 @@ public final class CertificateHacker {
                     vector.add(taggedObject);
                 }
             }
-
-            String algorithm = leaf.getPublicKey().getAlgorithm();
-            KeyBoxManager keyboxManager = TrickyStoreService.getInstance().getKeyBoxManager();
-            KeyBoxManager.KeyBox keybox = keyboxManager.getKeybox(algorithm);
-            if (keybox == null) {
-                String alternate = "EC".equalsIgnoreCase(algorithm) ? "RSA" : "EC";
-                keybox = keyboxManager.getKeybox(alternate);
-            }
-            if (keybox == null) {
-                Log.e(TAG, "No issuer keybox for subject algorithm: " + algorithm);
-                return chain;
-            }
-
-            // A certificate already signed by the active keybox should not be
-            // signed again on each retrieval. Re-signing ECDSA produces new
-            // bytes and makes getCertificate()/getCertificateChain() diverge.
-            if (chain.length > 1 && chain[1] instanceof X509Certificate
-                    && keybox.certificates.get(0) instanceof X509Certificate) {
-                X509Certificate storedIssuer = (X509Certificate) keybox.certificates.get(0);
-                if (java.util.Arrays.equals(chain[1].getEncoded(), storedIssuer.getEncoded())) {
-                    try {
-                        leaf.verify(storedIssuer.getPublicKey());
-                        return chain;
-                    } catch (Exception ignored) {
-                        // Issuer appears to match but signature does not.
-                    }
-                }
-            }
             List<Certificate> certificates = new ArrayList<>(keybox.certificates);
             X509v3CertificateBuilder builder = new X509v3CertificateBuilder(
                 keybox.getIssuerSubject(),
@@ -159,18 +191,9 @@ public final class CertificateHacker {
                 leafHolder.getSubjectPublicKeyInfo()
             );
 
-            String issuerAlgorithm = keybox.keyPair.getPrivate().getAlgorithm();
-            String signatureAlgorithm;
-            if ("EC".equalsIgnoreCase(issuerAlgorithm)) {
-                signatureAlgorithm = "SHA256withECDSA";
-            } else if ("RSA".equalsIgnoreCase(issuerAlgorithm)) {
-                signatureAlgorithm = "SHA256withRSA";
-            } else {
-                Log.e(TAG, "Unsupported issuer signing algorithm: " + issuerAlgorithm);
-                return chain;
-            }
             ContentSigner signer = createBCSigner(
-                    signatureAlgorithm, keybox.keyPair.getPrivate());
+                signatureAlgorithm(leaf.getSigAlgName(), keybox.algorithm),
+                keybox.keyPair.getPrivate());
 
             Extension hackedExtension = hackAttestExtension(
                 originalRootOfTrust, vector, encodables, attestationIdOverrides, packages);
@@ -215,9 +238,23 @@ public final class CertificateHacker {
         }
     }
 
+    /**
+     * The leaf's own signature algorithm when it fits the keybox key, otherwise the
+     * default for that key. They differ when an EC-only or RSA-only keybox signs the
+     * other algorithm's leaf, and an EC key can't produce an RSA signature.
+     */
+    private static String signatureAlgorithm(String leafSigAlg, String keyboxAlgorithm) {
+        final boolean ec = "EC".equals(keyboxAlgorithm);
+        if (leafSigAlg != null) {
+            final String upper = leafSigAlg.toUpperCase(java.util.Locale.ROOT);
+            if (ec ? upper.contains("ECDSA") : upper.contains("RSA")) return leafSigAlg;
+        }
+        return ec ? "SHA256withECDSA" : "SHA256withRSA";
+    }
+
     private static ContentSigner createBCSigner(String algorithm, PrivateKey privateKey) throws Exception {
         AlgorithmIdentifier sigAlgId = new DefaultSignatureAlgorithmIdentifierFinder().find(algorithm);
-
+        
         if (privateKey instanceof BCECPrivateKey) {
             BCECPrivateKey bcKey = (BCECPrivateKey) privateKey;
             ECParameterSpec ecSpec = bcKey.getParameters();
@@ -238,10 +275,14 @@ public final class CertificateHacker {
             return new ECContentSigner(sigAlgId, keyParam);
         } else if (privateKey instanceof RSAPrivateCrtKey) {
             RSAPrivateCrtKey rsaKey = (RSAPrivateCrtKey) privateKey;
-            RSAKeyParameters keyParam = new RSAKeyParameters(true, rsaKey.getModulus(), rsaKey.getPrivateExponent());
+            RSAKeyParameters keyParam = new RSAPrivateCrtKeyParameters(
+                    rsaKey.getModulus(), rsaKey.getPublicExponent(),
+                    rsaKey.getPrivateExponent(), rsaKey.getPrimeP(),
+                    rsaKey.getPrimeQ(), rsaKey.getPrimeExponentP(),
+                    rsaKey.getPrimeExponentQ(), rsaKey.getCrtCoefficient());
             return new RSAContentSigner(sigAlgId, keyParam);
         }
-
+        
         throw new IllegalArgumentException("Unsupported key type: " + privateKey.getClass());
     }
 
@@ -272,11 +313,11 @@ public final class CertificateHacker {
                 byte[] data = stream.toByteArray();
                 MessageDigest digest = MessageDigest.getInstance("SHA-256");
                 byte[] hash = digest.digest(data);
-
+                
                 ECDSASigner signer = new ECDSASigner();
                 signer.init(true, keyParam);
                 BigInteger[] sig = signer.generateSignature(hash);
-
+                
                 ASN1EncodableVector v = new ASN1EncodableVector();
                 v.add(new ASN1Integer(sig[0]));
                 v.add(new ASN1Integer(sig[1]));
@@ -322,19 +363,50 @@ public final class CertificateHacker {
         }
     }
 
+    // KeyMint attestation extension tag numbers for the hardware identity
+    // fields. Kept in one place so the drop-set built in
+    // getAttestationIdOverrides() and the re-add loop in
+    // hackAttestExtension() can't drift apart.
+    private static final int TAG_ATTESTATION_ID_BRAND = 710;
+    private static final int TAG_ATTESTATION_ID_DEVICE = 711;
+    private static final int TAG_ATTESTATION_ID_PRODUCT = 712;
+    private static final int TAG_ATTESTATION_ID_MANUFACTURER = 716;
+    private static final int TAG_ATTESTATION_ID_MODEL = 717;
+
     /**
-     * Hardware-identity (attestation-ID) overrides, keyed by KeyMint tag number
-     * (710 BRAND, 711 DEVICE, 712 PRODUCT, 716 MANUFACTURER, 717 MODEL).
-     *
-     * This build has no Build-spoof subsystem, so the map is empty and the leaf's
-     * real identity tags pass through unchanged. To integrate one later, return a
-     * populated map here (tag -> UTF-8 bytes); hackCertificateChain() already drops
-     * the originals for any tag present in this map and hackAttestExtension() re-adds
-     * the override, so the attestation cert and the GMS-visible Build fields stay
-     * consistent with no other changes.
+     * Builds the set of attestation-ID tags that should be overridden from
+     * the active PlayIntegritySpoofService profile, so that a Play Integrity
+     * check cross-referencing GMS-visible Build fields against the KeyMint
+     * hardware attestation certificate can't catch a mismatch between the
+     * two. Returns an empty map (no-op) when build spoofing isn't currently
+     * enabled/configured for this process, so unspoofed callers keep getting
+     * their real, untouched hardware identity in the attestation cert.
      */
     private static Map<Integer, byte[]> getAttestationIdOverrides() {
-        return Collections.emptyMap();
+        Map<Integer, byte[]> overrides = new java.util.HashMap<>();
+        try {
+            PlayIntegritySpoofService pif = PlayIntegritySpoofService.getInstance();
+            if (!pif.isSpoofBuildEnabled()) {
+                return overrides;
+            }
+
+            Map<String, String> buildFields = pif.getBuildFields();
+            putIfPresent(overrides, TAG_ATTESTATION_ID_BRAND, buildFields.get("BRAND"));
+            putIfPresent(overrides, TAG_ATTESTATION_ID_DEVICE, buildFields.get("DEVICE"));
+            putIfPresent(overrides, TAG_ATTESTATION_ID_PRODUCT, buildFields.get("PRODUCT"));
+            putIfPresent(overrides, TAG_ATTESTATION_ID_MANUFACTURER,
+                buildFields.get("MANUFACTURER"));
+            putIfPresent(overrides, TAG_ATTESTATION_ID_MODEL, buildFields.get("MODEL"));
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to read PIF build fields for attestation IDs", e);
+        }
+        return overrides;
+    }
+
+    private static void putIfPresent(Map<Integer, byte[]> map, int tag, String value) {
+        if (value != null && !value.isEmpty()) {
+            map.put(tag, value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
     }
 
     private static Extension hackAttestExtension(
@@ -350,7 +422,7 @@ public final class CertificateHacker {
         }
 
         byte[] bootHash = rootOfTrustOctet(originalRootOfTrust, 3);
-        if (bootHash == null) {
+        if (AttestationUtils.isNullOrZeroBootHash(bootHash)) {
             bootHash = AttestationUtils.getBootHash();
         }
 
@@ -385,8 +457,10 @@ public final class CertificateHacker {
             new ASN1Integer(AttestationUtils.getOsVersion())));
         ordered.put(704, new DERTaggedObject(704, hackedRootOfTrust));
 
-        // Re-add any hardware identity tags dropped in hackCertificateChain().
-        // Empty in this build (see getAttestationIdOverrides()).
+        // Re-add the hardware identity tags dropped in hackCertificateChain(),
+        // using the same certified profile PlayIntegritySpoofService serves
+        // to GMS/DroidGuard, so the attestation cert and the spoofed Build
+        // fields tell the same story.
         for (Map.Entry<Integer, byte[]> entry : attestationIdOverrides.entrySet()) {
             ordered.put(entry.getKey(), new DERTaggedObject(true, entry.getKey(),
                 new DEROctetString(entry.getValue())));

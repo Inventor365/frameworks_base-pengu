@@ -8215,24 +8215,14 @@ public final class ActivityThread extends ClientTransactionHandler
         GamePropsSpoofService.getInstance().spoofForPackage(data.appInfo.packageName, appContext);
         AdvancedAppSpoofUtils.setProps(appContext);
 
-        if (PlayIntegritySpoofService.isTargetProcess(data.processName)) {
-            PlayIntegritySpoofService pifService = PlayIntegritySpoofService.getInstance();
-            if (pifService.shouldSpoof(data.processName)) {
-                pifService.spoofBuildFields(data.processName);
-                if (pifService.isDroidGuard(data.processName)) {
-                    pifService.spoofProperties();
-                    if (pifService.isSpoofProviderEnabled()) {
-                        pifService.spoofProvider();
-                    }
-                    if (pifService.isSpoofSignatureEnabled()) {
-                        pifService.spoofSignature();
-                    }
-                }
+        PlayIntegritySpoofService pifService = PlayIntegritySpoofService.getInstance();
+        if (pifService.shouldSpoof(data.processName)) {
+            pifService.spoofBuildFields(data.processName);
+            if (pifService.isSpoofProviderEnabled()) {
+                pifService.spoofProvider(data.processName);
             }
-        } else if (PlayIntegritySpoofService.isPhotosPackage(data.appInfo.packageName)) {
-            PlayIntegritySpoofService pifService = PlayIntegritySpoofService.getInstance();
-            if (pifService.shouldSpoofPhotos(data.appInfo.packageName)) {
-                pifService.spoofPhotosProps();
+            if (pifService.isSpoofSignatureEnabled()) {
+                pifService.spoofSignature(data.processName);
             }
         }
 

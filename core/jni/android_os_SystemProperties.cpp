@@ -821,18 +821,6 @@ int register_android_os_SystemProperties(JNIEnv *env)
     };
     int res = RegisterMethodsOrDie(env, "android/os/SystemProperties",
                                    method_table, NELEM(method_table));
-    const JNINativeMethod pif_methods[] = {
-        { "nativeSpoofProperties",
-          "([Ljava/lang/String;[Ljava/lang/String;Z)Z",
-          (void*) PlayIntegritySpoofService_nativeSpoofProperties },
-    };
-    jclass pifClazz = env->FindClass("android/security/pif/PlayIntegritySpoofService");
-    if (pifClazz != nullptr) {
-        env->RegisterNatives(pifClazz, pif_methods, NELEM(pif_methods));
-        env->DeleteLocalRef(pifClazz);
-    } else {
-        env->ExceptionClear();
-    }
     return res;
 }
 

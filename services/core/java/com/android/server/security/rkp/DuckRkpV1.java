@@ -111,7 +111,7 @@ final class DuckRkpV1 {
             } catch (Failure e) {
                 android.util.Slog.w("DuckRkp", "Backend " + method[0] + " curve " + method[1]
                         + " failed: " + e.code + " (" + e.detail + ")");
-                if (!canTryAnotherBackend(e)) throw e;
+                if (!canTryAnotherBackend(e) && !e.code.equals("hal_unavailable")) throw e;
                 last = e;
             }
         }
@@ -172,6 +172,8 @@ final class DuckRkpV1 {
                             new MacedPublicKey[] {macedKey}, eek, challenge, deviceInfo, protectedData);
                 } catch (ServiceSpecificException e) {
                     throw new Failure("hal_rejected", e.errorCode);
+                } catch (android.os.RemoteException e) {
+                    throw new Failure("hal_unavailable");
                 }
                 csr = assemble(publicKey, challenge, tag, deviceInfo.deviceInfo,
                         protectedData.protectedData, Build.FINGERPRINT);

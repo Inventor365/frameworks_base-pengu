@@ -317,5 +317,7 @@ public class SystemSettingsValidators {
                 new InclusiveIntegerRangeValidator(0, 3));
         VALIDATORS.put(System.STATUS_BAR_SHADE_SPLIT_PERCENTAGE,
                 new InclusiveIntegerRangeValidator(10, 90));
+        VALIDATORS.put("spoof_pif_enabled", BOOLEAN_VALIDATOR);
+        VALIDATORS.put("spoof_trickystore_enabled", BOOLEAN_VALIDATOR);
     }
 }
