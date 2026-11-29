@@ -16,6 +16,9 @@
 
 package com.android.systemui.qs.panels.ui.compose
 
+import androidx.compose.foundation.gestures.stopScroll
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -127,13 +130,30 @@ constructor(
             snapshotFlow { pagerState.currentPage == 0 }.collect { viewModel.inFirstPage = it }
         }
 
+        // Lunaris (AxQsGrid): while the panels swipe, the pager's clip widens by the swipe
+        // overflow so bowing rows are not cut, and the tile pages hold still.
+        val swipeOverflow = com.android.systemui.penguin.lunarisSwipeOverflow()
+        val panelSwiping = swipeOverflow > 0.dp
+        var pagerInterruptedByPanelSwipe by remember(pagerState) { mutableStateOf(false) }
+        LaunchedEffect(pagerState, panelSwiping) {
+            if (panelSwiping) {
+                pagerInterruptedByPanelSwipe = true
+                pagerState.stopScroll()
+            } else if (pagerInterruptedByPanelSwipe) {
+                pagerInterruptedByPanelSwipe = false
+                if (!pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+                    pagerState.animateScrollToPage(pagerState.currentPage)
+                }
+            }
+        }
+
         Column(modifier) {
             val contentPaddingValue =
-                if (pages.size > 1) {
+                (if (pages.size > 1) {
                     InterPageSpacing
                 } else {
                     0.dp
-                }
+                }) + swipeOverflow
             val contentPadding = PaddingValues(horizontal = contentPaddingValue)
             val nestedScrollConnection =
                 remember(viewModel) {
@@ -159,6 +179,7 @@ constructor(
                 pageSpacing = if (pages.size > 1) InterPageSpacing else 0.dp,
                 beyondViewportPageCount = 1,
                 verticalAlignment = Alignment.Top,
+                userScrollEnabled = !panelSwiping,
             ) {
                 val page = pages[it]
 

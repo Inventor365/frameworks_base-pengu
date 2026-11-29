@@ -165,6 +165,14 @@ constructor(
             statusBarHeightPx = viewModel.statusBarHeightPx,
             enableTransparency = viewModel.isTransparencyEnabled,
             cosPanel = rememberCosFeature(CosFeature.Shade),
+            // Without shade blur, the notifications sit on the AOSP dual tone over the panel.
+            solidTone =
+                androidx.compose.ui.graphics.Color(
+                    com.android.systemui.shade.ui.ShadeColors.notificationScrim(
+                        androidx.compose.ui.platform.LocalContext.current,
+                        blurSupported = false,
+                    )
+                ),
             modifier = modifier.blur(with(LocalDensity.current) { animatedBlurRadiusPx.toDp() }),
             onScrimClicked = viewModel::onScrimClicked,
             onBackgroundPlaced = { bounds, _, _ -> viewModel.onShadeOverlayBoundsChanged(bounds) },
@@ -178,7 +186,10 @@ constructor(
                         viewModel = headerViewModel,
                         notificationsHighlight = ChipHighlightModel.Strong,
                         quickSettingsHighlight = headerViewModel.inactiveChipHighlight,
-                        showClock = !isFullWidth || customClock,
+                        // The lock screen clock takes its colour from the wallpaper, which only
+                        // reads over the see-through shade; on the solid panel (shade blur off)
+                        // the header shows its own themed clock instead.
+                        showClock = !isFullWidth || customClock || !viewModel.isTransparencyEnabled,
                         modifier = Modifier.element(NotificationsShade.Elements.StatusBar),
                     )
                 }
@@ -201,7 +212,7 @@ constructor(
                         paneTitle = accessibilityTitle
                     }
             ) {
-                if (isFullWidth && !customClock) {
+                if (isFullWidth && !customClock && viewModel.isTransparencyEnabled) {
                     Box(
                         Modifier.padding(
                             start = notificationStackPadding,
@@ -274,6 +285,29 @@ constructor(
                 DisposableEffect(stackScrollView) {
                     onDispose { stackScrollView.fadeWithCosSwitch(1f) }
                 }
+                // Lunaris bows every card by its depth while the panels slide past each other.
+                LaunchedEffect(layoutState, stackScrollView, tabletSwitch) {
+                    snapshotFlow {
+                            val transition =
+                                layoutState.currentTransition
+                                    as? TransitionState.Transition.ReplaceOverlay
+                            if (tabletSwitch || transition?.key != CosShadeSwitch) {
+                                -1f to false
+                            } else {
+                                val fromNotifications =
+                                    transition.fromContent == Overlays.NotificationsShade
+                                val progress = transition.progress.coerceIn(0f, 1f)
+                                (if (fromNotifications) progress else 1f - progress) to
+                                    !fromNotifications
+                            }
+                        }
+                        .collect { (progress, fromQs) ->
+                            stackScrollView.bowWithCosSwitch(progress, fromQs)
+                        }
+                }
+                DisposableEffect(stackScrollView) {
+                    onDispose { stackScrollView.bowWithCosSwitch(-1f, false) }
+                }
                 ScrollingNotificationPanel(
                     tag = "NotifShadeOverlay",
                     shadeSession = shadeSession,
@@ -340,6 +374,11 @@ private fun secureIntSetting(key: String, default: Int): Int {
 
 private fun NotificationScrollView.fadeWithCosSwitch(alpha: Float) {
     (asView() as? NotificationStackScrollLayout)?.setCosSwitchAlpha(alpha)
+}
+
+private fun NotificationScrollView.bowWithCosSwitch(progress: Float, fromQs: Boolean) {
+    val view = asView()
+    (view as? NotificationStackScrollLayout)?.setCosSwitchArc(progress, fromQs, view.width)
 }
 
 private fun NotificationScrollView.revealWithShade(reveal: Float) {

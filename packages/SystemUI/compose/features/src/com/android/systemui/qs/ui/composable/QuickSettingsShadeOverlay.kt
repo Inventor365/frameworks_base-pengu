@@ -16,6 +16,7 @@
 
 package com.android.systemui.qs.ui.composable
 
+import com.android.compose.modifiers.padding as dynamicPadding
 import android.media.AudioManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
@@ -513,7 +514,16 @@ private fun ContentScope.QuickSettingsLayout(
             val volumeSliderViewModel =
                 if (stockOverlay || isVolumeDetailsEnabled) volumeSliderViewModel() else null
             val glass = stockOverlay && liquidGlassOn
-            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+            // Lunaris (AxQsPanels): while the panels swipe, the scroller's clip widens by the
+            // swipe overflow, with the content padded back, so bowing rows are not cut.
+            val swipeOverflow = com.android.systemui.penguin.lunarisSwipeOverflow()
+            Column(
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .dynamicPadding(horizontal = { -swipeOverflow.roundToPx() })
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = swipeOverflow)
+            ) {
                 Media(
                     viewModelFactory = qsContainerViewModel.mediaViewModelFactory,
                     presentationStyle = MediaPresentationStyle.Compact,

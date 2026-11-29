@@ -18,6 +18,8 @@
 
 package com.android.systemui.qs.panels.ui.compose.infinitegrid
 
+import com.android.systemui.penguin.LocalLunarisSwitchArc
+import com.android.systemui.penguin.lunarisSwitchRow
 import android.content.Context
 import android.content.res.Resources
 import android.os.Trace
@@ -228,7 +230,7 @@ fun ContentScope.Tile(
             if (isHeaderTile) ({ 1f }) else squishiness
         Tooltip(
             text = uiState.label,
-            modifier = modifier,
+            modifier = modifier.lunarisSwitchRow(LocalLunarisSwitchArc.current),
             enabled = Flags.enableQsTileTooltips(),
         ) { modifier ->
             TileExpandable(

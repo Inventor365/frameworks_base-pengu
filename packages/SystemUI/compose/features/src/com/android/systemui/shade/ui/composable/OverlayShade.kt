@@ -16,6 +16,9 @@
 
 package com.android.systemui.shade.ui.composable
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import android.annotation.SuppressLint
 import android.content.res.Configuration
 import androidx.compose.foundation.clickable
@@ -73,6 +76,8 @@ import com.android.mechanics.behavior.verticalExpandContainerBackground
 import com.android.mechanics.compose.modifier.motionDriver
 import com.android.systemui.penguin.CosFeature
 import com.android.systemui.penguin.CosShadeSwitch
+import com.android.systemui.penguin.LocalLunarisSwitchArc
+import com.android.systemui.penguin.LunarisSwitchArc
 import com.android.systemui.penguin.rememberCosFeature
 import com.android.systemui.qs.shared.style.glassBlurRegion
 import com.android.systemui.qs.ui.composable.TileRevealFlag
@@ -96,6 +101,8 @@ fun ContentScope.OverlayShade(
     enableTransparency: Boolean,
     onScrimClicked: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Tone of a COS panel when the shade does not blur, over the solid backdrop. */
+    solidTone: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Transparent,
     onBackgroundPlaced: (bounds: Rect, topCornerRadius: Float, bottomCornerRadius: Float) -> Unit =
         { _, _, _ ->
         },
@@ -121,6 +128,25 @@ fun ContentScope.OverlayShade(
     val layoutDirection = LocalLayoutDirection.current
     var width by remember { mutableIntStateOf(0) }
     var windowTop by remember { mutableFloatStateOf(0f) }
+    // Lunaris bows every Quick Settings row by its depth while the panels switch.
+    val rootView = androidx.compose.ui.platform.LocalView.current
+    val lunarisArc =
+        remember(layoutState, tabletSwitch, rootView) {
+            fun switch(): TransitionState.Transition.ReplaceOverlay? =
+                (layoutState.currentTransition as? TransitionState.Transition.ReplaceOverlay)
+                    ?.takeIf { it.key == CosShadeSwitch && !tabletSwitch }
+            LunarisSwitchArc(
+                progress = {
+                    switch()?.let {
+                        val p = it.progress.coerceIn(0f, 1f)
+                        if (it.fromContent == Overlays.NotificationsShade) p else 1f - p
+                    } ?: -1f
+                },
+                fromQs = { switch()?.fromContent == Overlays.QuickSettingsShade },
+                width = { width.toFloat() },
+                rootHeight = { rootView.rootView.height.toFloat() },
+            )
+        }
     LaunchedEffect(layoutState, contentKey, layoutDirection, tabletSwitch) {
         val side =
             (if (contentKey == Overlays.NotificationsShade) -1f else 1f) *
@@ -175,7 +201,10 @@ fun ContentScope.OverlayShade(
                 }
             }
     ) {
-      CompositionLocalProvider(LocalCosSwitchMotion provides switchMotion) {
+      CompositionLocalProvider(
+          LocalCosSwitchMotion provides switchMotion,
+          LocalLunarisSwitchArc provides lunarisArc,
+      ) {
         OverlayScrim(
             // The COS backdrop behind both shades is the same glass, so neither dims it further;
             // otherwise a Quick Settings style without the COS panel darkens its shade alone.
@@ -197,6 +226,7 @@ fun ContentScope.OverlayShade(
             Panel(
                 enableTransparency = enableTransparency,
                 cosPanel = cosPanel,
+                solidTone = if (enableTransparency) Color.Transparent else solidTone,
                 spec = panelSpec,
                 modifier =
                     Modifier.overscroll(verticalOverscrollEffect)
@@ -253,24 +283,64 @@ fun ContentScope.OverlayShade(
 private fun ContentScope.Panel(
     enableTransparency: Boolean,
     cosPanel: Boolean = false,
+    solidTone: Color = Color.Transparent,
     spec: VerticalExpandContainerSpec,
     modifier: Modifier = Modifier,
     header: (@Composable () -> Unit)?,
     content: @Composable () -> Unit,
 ) {
-    // While the COS panels switch, each row trails the panel on its own spring, so part of a
-    // row sits outside the panel. The COS panel has no background of its own, so drop the
-    // container clip for the switch instead of cutting those rows at the panel edge.
-    val cosSwitching = cosPanel && LocalCosSwitchMotion.current?.active == true
+    // Lunaris' panel switch: the shade background stays where it is and only fades, while the
+    // panel's content slides and fades over it, so no panel edge crosses the screen and rows
+    // bowing past the panel are not cut.
+    val switchMotion = LocalCosSwitchMotion.current
+    val switching = switchMotion?.active == true
+    var panelWidth by remember { mutableIntStateOf(0) }
+    val switchAlpha =
+        if (switching && panelWidth > 0) {
+            val moved = (kotlin.math.abs(switchMotion!!.offset) / panelWidth).coerceIn(0f, 1f)
+            1f - com.android.systemui.qs.LunarisQsMotion.panelSwipeAlpha(moved)
+        } else {
+            1f
+        }
+    val color = if (cosPanel) solidTone else Colors.panelBackground(enableTransparency)
     val background =
-        if (cosSwitching) Modifier
+        if (color.alpha == 0f) Modifier
         else
             Modifier.verticalExpandContainerBackground(
-                if (cosPanel) Color.Transparent else Colors.panelBackground(enableTransparency),
+                color.copy(alpha = color.alpha * switchAlpha),
                 spec,
             )
-    Box(modifier = modifier.disableSwipesWhenScrolling().then(background)) {
-        Column {
+    Box(
+        modifier =
+            modifier
+                .disableSwipesWhenScrolling()
+                .onSizeChanged { panelWidth = it.width }
+                .then(background)
+    ) {
+        Column(
+            Modifier.offset {
+                    val motion = switchMotion
+                    androidx.compose.ui.unit.IntOffset(
+                        if (motion != null && motion.active) Math.round(motion.offset) else 0,
+                        0,
+                    )
+                }
+                .graphicsLayer {
+                    // Alpha per draw call, not through an offscreen buffer the size of the
+                    // panel: that buffer cut rows bowing past the panel's content.
+                    compositingStrategy =
+                        androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                    val motion = switchMotion
+                    alpha =
+                        if (motion != null && motion.active && size.width > 0f) {
+                            val moved =
+                                (kotlin.math.abs(motion.offset) / size.width).coerceIn(0f, 1f)
+                            1f - com.android.systemui.qs.LunarisQsMotion.panelSwipeAlpha(moved)
+                        } else {
+                            1f
+                        }
+                }
+        ) {
             header?.invoke()
             content()
         }

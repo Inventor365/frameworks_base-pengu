@@ -5,6 +5,8 @@
 
 package com.android.systemui.shade.ui.composable
 
+import com.android.systemui.penguin.LocalLunarisSwitchArc
+import com.android.systemui.penguin.lunarisSwitchRow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -113,6 +115,5 @@ private val MaxRowTrail = 16.dp
 
 @Composable
 fun Modifier.cosSwitchRow(): Modifier =
-    // The rows move rigidly with their panel: a trailing row is still catching up when the
-    // switch ends, then jumps into place once the panel has settled.
-    this
+    // Lunaris' panel switch: each row bows sideways by its depth on screen.
+    this.lunarisSwitchRow(LocalLunarisSwitchArc.current)
