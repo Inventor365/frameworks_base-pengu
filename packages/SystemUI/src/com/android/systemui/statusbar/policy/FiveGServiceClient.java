@@ -489,8 +489,10 @@ public class FiveGServiceClient {
                 if (show5Ga) {
                     iconGroup = TelephonyIcons.FIVE_G_A;
                 } else {
+                    // Penguin: UWB shows the compact 5G with stacked ++ rather than the wide
+                    // "5G UWB" text.
                     iconGroup = (show6RxConfig && is6Rx) ?
-                            TelephonyIcons.FIVE_G_UWB_6RX : TelephonyIcons.FIVE_G_UWB;
+                            TelephonyIcons.FIVE_G_PLUS_PLUS_6RX : TelephonyIcons.FIVE_G_PLUS_PLUS;
                 }
                 break;
             case RadioIconType.TYPE_5G_PLUS_PLUS:
