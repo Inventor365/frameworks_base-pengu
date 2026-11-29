@@ -400,6 +400,8 @@ public final class ActivityThread extends ClientTransactionHandler
      * as one of the arguments when the process starts.
      */
     public static final String PROC_START_SEQ_IDENT = "seq=";
+    public static final String HWUI_OPENGL_ARG = "hwui=skiagl";
+    public static final String HWUI_VULKAN_ARG = "hwui=skiavk";
 
     private final Object mNetworkPolicyLock = new Object();
 

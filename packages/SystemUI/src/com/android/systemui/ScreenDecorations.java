@@ -324,11 +324,15 @@ public class ScreenDecorations implements
         });
     }
 
+    @Nullable
     private DisplayDecorationSupport getHwcScreenDecorationSupport() {
         if (mContext.getResources().getBoolean(R.bool.config_disableHwcScreenDecoration)) {
             return null;
         }
-        return mContext.getDisplay().getDisplayDecorationSupport();
+        // Hybrid rendering (Lunaris): only the R_8 hardware decoration path is usable.
+        final DisplayDecorationSupport support =
+                mContext.getDisplay().getDisplayDecorationSupport();
+        return support != null && support.format == PixelFormat.R_8 ? support : null;
     }
 
     private static boolean eq(DisplayDecorationSupport a, DisplayDecorationSupport b) {
