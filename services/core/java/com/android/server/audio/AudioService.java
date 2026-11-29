@@ -600,6 +600,9 @@ public class AudioService extends IAudioService.Stub
     private AudioSystemThread mAudioSystemThread;
     /** @see AudioHandler */
     private AudioHandler mAudioHandler;
+
+    /** Penguin: stock OPlus voice isolation for calls; null when the device lacks it. */
+    private VoiceIsolationHelper mVoiceIsolation;
     /**
      *  @see VolumeStreamState
      *  Mapping which contains for each stream type its associated {@link VolumeStreamState}
@@ -1800,6 +1803,7 @@ public class AudioService extends IAudioService.Stub
                 com.android.internal.R.bool.config_audio_ringer_mode_affects_alarm_stream);
 
         mRecordMonitor = new RecordingActivityMonitor(mContext);
+        mVoiceIsolation = VoiceIsolationHelper.createIfSupported(mContext);
         mRecordMonitor.registerRecordingCallback(mVoiceRecordingActivityMonitor, true);
 
         // must be called before readPersistedSettings() which needs a valid sStreamVolumeAlias[]
@@ -2120,6 +2124,9 @@ public class AudioService extends IAudioService.Stub
         setupPermissionListener();
         scheduleLoadSoundEffects();
         mDeviceBroker.onSystemReady();
+        if (mVoiceIsolation != null) {
+            mVoiceIsolation.onSystemReady();
+        }
 
         if (mContext.getPackageManager().hasSystemFeature(PackageManager.FEATURE_HDMI_CEC)) {
             synchronized (mHdmiClientLock) {
@@ -2341,6 +2348,10 @@ public class AudioService extends IAudioService.Stub
 
         // Restore device connection states, BT state
         mDeviceBroker.onAudioServerDied();
+
+        if (mVoiceIsolation != null) {
+            mVoiceIsolation.onAudioServerDied();
+        }
 
         // Restore call state
         synchronized (mDeviceBroker.mSetModeLock) {
@@ -7782,6 +7793,9 @@ public class AudioService extends IAudioService.Stub
                 // when entering RINGTONE, IN_CALL or IN_COMMUNICATION mode, clear all SCO
                 // connections not started by the application changing the mode when pid changes
                 mDeviceBroker.postSetModeOwner(mode, pid, uid, token, signal);
+                if (mVoiceIsolation != null) {
+                    mVoiceIsolation.onModeChanged(mode, uid);
+                }
             } else {
                 // reset here to avoid sticky out of sync condition (would have been reset
                 // by AudioDeviceBroker processing MSG_L_SET_MODE_OWNER_SIGNAL message)
