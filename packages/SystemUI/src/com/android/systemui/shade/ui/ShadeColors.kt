@@ -163,7 +163,7 @@ object ShadeColors {
                 UserHandle.USER_CURRENT) != 0) {
             return false
         }
-        val style = Settings.Secure.getIntForUser(resolver, QS_PANEL_STYLE_SETTING, 1,
+        val style = Settings.Secure.getIntForUser(resolver, QS_PANEL_STYLE_SETTING, 6,
             UserHandle.USER_CURRENT)
         return style == 0 || style == 6
     }

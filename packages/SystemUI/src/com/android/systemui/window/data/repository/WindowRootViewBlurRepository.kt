@@ -33,6 +33,8 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 
 typealias BlurAppliedListener = Consumer<Int>
@@ -45,6 +47,14 @@ interface WindowRootViewBlurRepository {
 
     /** Is blur supported based on settings toggle and battery power saver mode. */
     val isBlurSupported: StateFlow<Boolean>
+
+    /** Whether the user wants Quick Settings and the notification shade blurred. */
+    val isShadeBlurEnabled: StateFlow<Boolean>
+        get() = DEFAULT_SHADE_BLUR_ENABLED
+
+    /** [isBlurSupported] and [isShadeBlurEnabled]: whether the shade may blur right now. */
+    val isShadeBlurSupported: StateFlow<Boolean>
+        get() = isBlurSupported
 
     var blurAppliedListener: BlurAppliedListener?
 
@@ -60,6 +70,8 @@ interface WindowRootViewBlurRepository {
 
         // property that can be used to disable the cross window blur for tests
         private const val DISABLE_BLUR_PROPERTY = "persist.sysui.disableBlur"
+
+        private val DEFAULT_SHADE_BLUR_ENABLED = MutableStateFlow(true).asStateFlow()
     }
 }
 
@@ -70,6 +82,7 @@ constructor(
     crossWindowBlurListeners: CrossWindowBlurListeners,
     @Main private val executor: Executor,
     @Application private val scope: CoroutineScope,
+    @Application private val context: android.content.Context,
 ) : WindowRootViewBlurRepository {
 
     override val trackingShadeMotion = MutableStateFlow(false)
@@ -93,6 +106,13 @@ constructor(
 
                 awaitClose { crossWindowBlurListeners.removeListener(sendUpdate) }
             } // stateIn because this is backed by a binder call.
+            .stateIn(scope, SharingStarted.Eagerly, false)
+
+    override val isShadeBlurEnabled: StateFlow<Boolean> =
+        com.android.systemui.penguin.ShadeBlur.state(context)
+
+    override val isShadeBlurSupported: StateFlow<Boolean> =
+        combine(isShadeBlurEnabled, isBlurSupported) { enabled, supported -> enabled && supported }
             .stateIn(scope, SharingStarted.Eagerly, false)
 
     override var blurAppliedListener: BlurAppliedListener? = null

@@ -152,22 +152,31 @@ object LiquidGlass {
                 state
                     ?: run {
                         val resolver = context.applicationContext.contentResolver
+                        // Glass without the shade blur under it reads as broken tiles and a
+                        // dark header on a light panel, so it follows Lunaris' shade blur toggle.
                         val read = {
                             Settings.Secure.getIntForUser(resolver, SETTING, 0, UserHandle.USER_CURRENT) !=
-                                0
+                                0 &&
+                                com.android.systemui.penguin.ShadeBlur.isOn(
+                                    context.applicationContext
+                                )
                         }
                         val value = mutableStateOf(read())
                         LiquidGlassTune.start()
-                        resolver.registerContentObserver(
-                            Settings.Secure.getUriFor(SETTING),
-                            false,
+                        val observer =
                             object : ContentObserver(Handler(Looper.getMainLooper())) {
                                 override fun onChange(selfChange: Boolean) {
                                     value.value = read()
                                 }
-                            },
-                            UserHandle.USER_ALL,
-                        )
+                            }
+                        for (key in listOf(SETTING, com.android.systemui.penguin.ShadeBlur.KEY)) {
+                            resolver.registerContentObserver(
+                                Settings.Secure.getUriFor(key),
+                                false,
+                                observer,
+                                UserHandle.USER_ALL,
+                            )
+                        }
                         value.also { state = it }
                     }
             }
@@ -844,7 +853,7 @@ fun Modifier.glassBlurRegion(shape: Shape, material: Int = 0): Modifier {
     LiquidGlassTune.generation.value
     val cosShade = rememberCosFeature(CosFeature.Shade)
     val panelBlur = LiquidGlassTune.f("cos_panel_blur", 62.0f)
-    val radius =
+    val glassRadius =
         if (material >= 5) panelBlur.toInt()
         else if (material != 0) LiquidGlassTune.f("cos_blur", 62.0f).toInt()
         // Over the COS shade glass, tiles at the panel's radius reuse its blur pass in
@@ -852,6 +861,9 @@ fun Modifier.glassBlurRegion(shape: Shape, material: Int = 0): Modifier {
         else if (cosShade) LiquidGlassTune.f("tile_blur_cos", panelBlur).toInt()
         else LiquidGlassTune.f("tile_blur", 90.0f).toInt()
     val allowed = LocalGlassBlurAllowed.current
+    // Lunaris' shade blur toggle: the shade glass falls back to solid panels.
+    val shadeBlur = com.android.systemui.penguin.rememberShadeBlur()
+    val radius = if (shadeBlur) glassRadius else 0
     SideEffect { if (radius <= 0) drawable[0]?.setVisible(false, false) }
     DisposableEffect(view) { onDispose { drawable[0]?.setVisible(false, false) } }
     if (radius <= 0) return this
@@ -878,15 +890,13 @@ fun Modifier.glassBlurRegion(shape: Shape, material: Int = 0): Modifier {
             originY.value = origin.y
             val windowWidth = view.rootView.width.toFloat()
             val windowHeight = view.rootView.height.toFloat()
-            val left =
-                if (clipped.left <= 0.5f) minOf(clipped.left, origin.x) else clipped.left
+            // Only the vertical clip matters (a tile scrolled out of the panel must not blur
+            // outside it). Sideways, the bounds of the layouts around a tile do not clip what it
+            // draws: rows bowing past them in the Lunaris panel switch keep their whole glass
+            // instead of a cut-off pill.
+            val left = origin.x
             val top = if (clipped.top <= 0.5f) minOf(clipped.top, origin.y) else clipped.top
-            val right =
-                if (clipped.right >= windowWidth - 0.5f) {
-                    maxOf(clipped.right, origin.x + coordinates.size.width)
-                } else {
-                    clipped.right
-                }
+            val right = origin.x + coordinates.size.width
             val bottom =
                 if (clipped.bottom >= windowHeight - 0.5f) {
                     maxOf(clipped.bottom, origin.y + coordinates.size.height)
