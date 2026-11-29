@@ -87,6 +87,8 @@ import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobil
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.ActivityChevronGapSp
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.ActivityChevronStrokeSp
 import com.android.systemui.statusbar.pipeline.shared.ui.composable.StackedMobileIconDimensions.RatLabelEndPaddingSp
+import com.android.systemui.penguin.CosFeature
+import com.android.systemui.penguin.rememberCosFeature
 import kotlin.math.max
 
 /**
@@ -106,14 +108,40 @@ fun StackedMobileIcon(viewModel: StackedMobileIconViewModel, modifier: Modifier 
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.padding(horizontal = padding),
     ) {
-        CosNetworkTypeLabel(
-            networkTypeIcon = viewModel.networkTypeIcon,
-            ratContext = viewModel.mobileContext ?: LocalContext.current,
-            activityVisible = viewModel.activityContainerVisible,
-            activityIn = viewModel.activityInVisible,
-            activityOut = viewModel.activityOutVisible,
-            color = contentColor,
-        )
+        if (rememberCosFeature(CosFeature.DataIcon)) {
+            CosNetworkTypeLabel(
+                networkTypeIcon = viewModel.networkTypeIcon,
+                ratContext = viewModel.mobileContext ?: LocalContext.current,
+                activityVisible = viewModel.activityContainerVisible,
+                activityIn = viewModel.activityInVisible,
+                activityOut = viewModel.activityOutVisible,
+                color = contentColor,
+            )
+        } else {
+            if (viewModel.activityContainerVisible) {
+                ActivityIndicators(
+                    isActivityInVisible = viewModel.activityInVisible,
+                    isActivityOutVisible = viewModel.activityOutVisible,
+                    color = contentColor,
+                )
+            }
+
+            viewModel.networkTypeIcon?.let {
+                // Provide the RAT context needed for the resource overlays
+                val ratContext = viewModel.mobileContext ?: LocalContext.current
+                CompositionLocalProvider(LocalContext provides ratContext) {
+                    val height = with(LocalDensity.current) { IconHeightSp.toDp() }
+                    val paddingEnd = with(LocalDensity.current) { RatIndicatorPaddingSp.toDp() }
+                    Image(
+                        painter = painterResource(it.resId),
+                        contentDescription = it.contentDescription?.load(),
+                        modifier = Modifier.height(height).padding(end = paddingEnd),
+                        colorFilter = ColorFilter.tint(contentColor, BlendMode.SrcIn),
+                        contentScale = ContentScale.FillHeight,
+                    )
+                }
+            }
+        }
 
         StackedMobileIcon(
             viewModel = dualSim,
@@ -258,20 +286,13 @@ private fun StackedMobileIcon(
     ) {
         val rtl = layoutDirection == LayoutDirection.Rtl
         scale(if (rtl) -1f else 1f, 1f) {
-            val verticalPaddingPx = BarsVerticalPaddingSp.toPx()
-            val horizontalPaddingPx = dimensions.barsHorizontalPadding.toPx()
+            val verticalPaddingPx = BarsVerticalPaddingSp.roundToPx()
+            val horizontalPaddingPx = dimensions.barsHorizontalPadding.roundToPx()
             val totalPaddingWidthPx = horizontalPaddingPx * (numberOfBars - 1)
 
             val barWidthPx = (size.width - totalPaddingWidthPx) / numberOfBars
-            val dotHeightPx = barWidthPx
-            val baseBarHeightPx = barWidthPx
-            val tallestBarHeightPx = size.height - dotHeightPx - verticalPaddingPx
-            val barStepPx =
-                if (numberOfBars > 1) {
-                    (tallestBarHeightPx - baseBarHeightPx) / (numberOfBars - 1)
-                } else {
-                    0f
-                }
+            val dotHeightPx = SecondaryBarHeightSp.toPx()
+            val baseBarHeightPx = dimensions.barBaseHeight.toPx()
 
             var xOffsetPx = 0f
             for (bar in 1..numberOfBars) {
@@ -289,7 +310,7 @@ private fun StackedMobileIcon(
 
                 // Top bars representing primary sim
                 if (bar <= viewModel.primary.numberOfLevels) {
-                    val barHeightPx = baseBarHeightPx + barStepPx * (bar - 1)
+                    val barHeightPx = baseBarHeightPx + (BarsLevelIncrementSp.toPx() * (bar - 1))
                     val barYOffsetPx = dotYOffsetPx - verticalPaddingPx - barHeightPx
                     drawMobileIconBar(
                         level = viewModel.primary.level,
@@ -317,8 +338,7 @@ private fun DrawScope.drawMobileIconBar(
     size: Size,
     activeColor: Color,
     inactiveColor: Color = activeColor.copy(alpha = .3f),
-    // Rounded squares like ColorOS rather than full pills, so the dots read as dots.
-    cornerRadius: CornerRadius = CornerRadius(size.width * 0.42f),
+    cornerRadius: CornerRadius = CornerRadius(size.width / 2),
 ) {
     drawRoundRect(
         color = if (level >= bar) activeColor else inactiveColor,
@@ -387,7 +407,7 @@ private object StackedMobileIconDimensions {
     val IconHeightSp = 12.sp
     val IconPaddingSp = 4.sp
     val IconSpacingSp = 2.sp
-    val BarsVerticalPaddingSp = 1.2.sp
+    val BarsVerticalPaddingSp = 1.5.sp
     val BarsLevelIncrementSp = 1.sp
     val SecondaryBarHeightSp = 3.sp
     val RatIndicatorPaddingSp = 4.sp // 6.sp total between RAT and bars
@@ -402,10 +422,10 @@ private object StackedMobileIconDimensions {
     val ExclamationHorizontalOffset = 1.sp
 
     // Dimensions dependant on the number of total bars
-    val IconWidthFiveBarsSp = 15.5.sp
-    val IconWidthFourBarsSp = 13.8.sp
-    val HorizontalPaddingFiveBarsSp = 1.25.sp
-    val HorizontalPaddingFourBarsSp = 1.5.sp
+    val IconWidthFiveBarsSp = 18.5.sp
+    val IconWidthFourBarsSp = 16.sp
+    val HorizontalPaddingFiveBarsSp = 1.5.sp
+    val HorizontalPaddingFourBarsSp = 2.sp
 
     // ColorOS-style network type label
     val RatLabelFontSp = 6.5.sp

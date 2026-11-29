@@ -27,7 +27,8 @@ enum class CosFeature(val key: String, val defaultOn: Boolean = false) {
     LockscreenGlass("penguin_cos_lockscreen_glass"),
     Clock("penguin_cos_clock"),
     Volume("penguin_cos_volume"),
-    Island("penguin_cos_island");
+    Island("penguin_cos_island"),
+    DataIcon("penguin_cos_data_icon", defaultOn = false);
 
     companion object {
         const val ALL = "penguin_cos_experience"
@@ -90,7 +91,7 @@ fun sidewaysShadeState(context: Context): StateFlow<Boolean> =
                 val resolver = app.contentResolver
                 fun read(): Boolean =
                     CosFeatures.isOn(app, CosFeature.Shade) ||
-                        Settings.Secure.getInt(resolver, "qs_panel_style", 1) ==
+                        Settings.Secure.getInt(resolver, "qs_panel_style", 6) ==
                             LUNARIS_QS_PANEL_STYLE
                 MutableStateFlow(read()).also { flow ->
                     val observer =

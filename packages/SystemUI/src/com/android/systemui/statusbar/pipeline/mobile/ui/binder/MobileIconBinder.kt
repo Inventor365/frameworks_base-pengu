@@ -39,6 +39,8 @@ import com.android.settingslib.graph.SignalDrawable
 import com.android.systemui.common.ui.binder.IconViewBinder
 import com.android.systemui.lifecycle.repeatWhenAttached
 import com.android.systemui.plugins.DarkIconDispatcher
+import com.android.systemui.penguin.CosFeature
+import com.android.systemui.penguin.CosFeatures
 import com.android.systemui.res.R
 import com.android.systemui.statusbar.StatusBarIconView
 import com.android.systemui.statusbar.StatusBarIconView.STATE_HIDDEN
@@ -52,6 +54,7 @@ import com.android.systemui.statusbar.pipeline.shared.ui.binder.ModernStatusBarV
 import com.android.systemui.util.kotlin.pairwiseBy
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 data class MobileIconColors(@ColorInt val tint: Int, @ColorInt val contrast: Int)
 object MobileIconBinder {
@@ -70,11 +73,7 @@ object MobileIconBinder {
         val networkTypeView = view.requireViewById<ImageView>(R.id.mobile_type)
         val networkTypeContainer = view.requireViewById<FrameLayout>(R.id.mobile_type_container)
         val iconView = view.requireViewById<ImageView>(R.id.mobile_signal)
-        val mobileDrawable =
-            com.android.systemui.statusbar.pipeline.shared.ui.CosSignalDrawable(
-                view.context,
-                MOBILE_SIGNAL_HEIGHT_SP,
-            )
+        val mobileDrawable = SignalDrawable(view.context)
         val roamingView = view.requireViewById<ImageView>(R.id.mobile_roaming)
         val roamingSpace = view.requireViewById<Space>(R.id.mobile_roaming_space)
         val endSideRoamingView = view.requireViewById<ImageView>(R.id.mobile_roaming_updated)
@@ -186,7 +185,11 @@ object MobileIconBinder {
                     }
                     // Set the network type icon
                     launch {
-                        viewModel.networkTypeIcon.distinctUntilChanged().collect { dataTypeId ->
+                        combine(
+                                viewModel.networkTypeIcon.distinctUntilChanged(),
+                                CosFeatures.state(view.context, CosFeature.DataIcon),
+                            ) { icon, cos -> icon to cos }
+                            .collect { (dataTypeId, cosDataIcon) ->
                             viewModel.verboseLogger?.logBinderReceivedNetworkTypeIcon(
                                 view,
                                 viewModel.subscriptionId,
@@ -194,8 +197,12 @@ object MobileIconBinder {
                             )
                             dataTypeId?.let {
                                 val parts =
-                                    com.android.systemui.statusbar.pipeline.shared.ui
-                                        .cosNetworkTypeParts(view.context, it.resId)
+                                    if (cosDataIcon) {
+                                        com.android.systemui.statusbar.pipeline.shared.ui
+                                            .cosNetworkTypeParts(view.context, it.resId)
+                                    } else {
+                                        null
+                                    }
                                 if (parts != null) {
                                     networkTypeView.setImageDrawable(
                                         com.android.systemui.statusbar.pipeline.shared.ui
@@ -334,6 +341,5 @@ object MobileIconBinder {
     }
 }
 
-// Heights of the mobile_signal and mobile_type views (status_bar_mobile_*_size).
-private const val MOBILE_SIGNAL_HEIGHT_SP = 15f
+// Height of the mobile_type view (status_bar_mobile_type_size).
 private const val MOBILE_TYPE_HEIGHT_SP = 16f
