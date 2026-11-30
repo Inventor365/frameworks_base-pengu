@@ -2730,6 +2730,22 @@ public final class ProcessList extends ProcessListInternal
             // if it doesn't have shared uid.
             final PackageManagerInternal pmInt = mService.getPackageManagerInternal();
 
+            if (DeviceConfig.getBoolean(DeviceConfig.NAMESPACE_APP_COMPAT,
+                    "obscura_stock_mount_view_enabled", false)) {
+                final PackageStateInternal stockViewPackage =
+                        pmInt.getPackageStateInternal(app.info.packageName);
+                final String stockViewPackages = DeviceConfig.getString(
+                        DeviceConfig.NAMESPACE_APP_COMPAT, "obscura_stock_mount_view_packages", "");
+                if (stockViewPackage != null && uid == app.info.uid
+                        && StockMountViewPolicy.isSelected(true, stockViewPackages, uid,
+                                app.info.packageName, stockViewPackage.hasSharedUser(),
+                                app.isolated || app.isSdkSandbox, app.info.isSystemApp(),
+                                !hostingRecord.usesAppZygote()
+                                        && !hostingRecord.usesWebviewZygote())) {
+                    runtimeFlags |= Zygote.EXPERIMENTAL_STOCK_MOUNT_VIEW;
+                }
+            }
+
             // In the case of sdk sandbox, the pkgDataInfoMap of only the client app associated with
             // the sandbox is required to handle app visibility restrictions for the sandbox.
             final String[] targetPackagesList;

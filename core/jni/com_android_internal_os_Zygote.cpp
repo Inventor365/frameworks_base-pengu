@@ -87,6 +87,7 @@
 #include <unordered_set>
 
 #include "core_jni_helpers.h"
+#include "StockMountView.h"
 #include "fd_utils.h"
 #include "filesystem_utils.h"
 #include "nativebridge/native_bridge.h"
@@ -357,6 +358,7 @@ enum RuntimeFlags : uint32_t {
     DEBUG_ENABLE_PTRACE = 1 << 25,
     ENABLE_PAGE_SIZE_APP_COMPAT = 1 << 26,
     AUDIT_OUTGOING_TRANSACTIONS = 1 << 27,
+    EXPERIMENTAL_STOCK_MOUNT_VIEW = 1 << 28,
 };
 
 enum UnsolicitedZygoteMessageTypes : uint32_t {
@@ -1862,6 +1864,68 @@ static void BindMountSyspropOverride(fail_fn_t fail_fn, JNIEnv* env) {
     ReloadBuildJavaConstants(env);
 }
 
+static void PrepareStockMountView(uid_t uid, fail_fn_t fail_fn) {
+    namespace stock_view = android::stock_mount_view;
+    if (uid > INT32_MAX || uid % AID_USER_OFFSET < AID_APP_START ||
+        uid % AID_USER_OFFSET > AID_APP_END ||
+        prctl(stock_view::kPrctl, stock_view::kQuery, 0UL, 0UL, 0UL) != stock_view::kAbi) {
+        fail_fn(CREATE_ERROR("Stock mount view requires a matching experimental kernel"));
+        return;
+    }
+    using SetKernelMountViewUid = void (*)(uid_t);
+    auto set_kernel_mount_view_uid = reinterpret_cast<SetKernelMountViewUid>(
+            dlsym(RTLD_DEFAULT, "__libc_set_kernel_mount_view_uid"));
+    if (set_kernel_mount_view_uid == nullptr) {
+        fail_fn(CREATE_ERROR("Stock mount view requires a matching native runtime"));
+        return;
+    }
+    android::base::unique_fd manifest(
+            open(stock_view::kManifestPath, O_RDONLY | O_CLOEXEC | O_NOFOLLOW));
+    struct stat manifest_stat;
+    if (manifest.get() < 0 || fstat(manifest.get(), &manifest_stat) != 0 ||
+        !S_ISREG(manifest_stat.st_mode) || manifest_stat.st_uid != 0 ||
+        (manifest_stat.st_mode & 0022) != 0 || manifest_stat.st_size <= 0 ||
+        static_cast<uint64_t>(manifest_stat.st_size) > stock_view::kMaximumManifestSize) {
+        fail_fn(CREATE_ERROR("Stock mount view manifest is unavailable or untrusted"));
+        return;
+    }
+    std::string contents;
+    std::array<char, 1024> buffer;
+    for (;;) {
+        ssize_t length = TEMP_FAILURE_RETRY(read(manifest.get(), buffer.data(), buffer.size()));
+        if (length < 0) {
+            fail_fn(CREATE_ERROR("Unable to read stock mount view manifest"));
+            return;
+        }
+        if (length == 0) break;
+        contents.append(buffer.data(), length);
+        if (contents.size() > stock_view::kMaximumManifestSize) {
+            fail_fn(CREATE_ERROR("Stock mount view manifest exceeds its size limit"));
+            return;
+        }
+    }
+    std::vector<std::string> paths;
+    if (!stock_view::ParseManifest(contents, &paths)) {
+        fail_fn(CREATE_ERROR("Invalid stock mount view manifest"));
+        return;
+    }
+    if (prctl(stock_view::kPrctl, stock_view::kPrepare, static_cast<unsigned long>(uid),
+              stock_view::kMountRecords, 0UL) != 0) {
+        fail_fn(CREATE_ERROR("Unable to prepare stock mount view: %s", strerror(errno)));
+        return;
+    }
+    for (const std::string& path : paths) {
+        android::base::unique_fd mount_fd(open(path.c_str(), O_PATH | O_CLOEXEC | O_NOFOLLOW));
+        if (mount_fd.get() < 0 ||
+            prctl(stock_view::kPrctl, stock_view::kMarkMount,
+                  static_cast<unsigned long>(mount_fd.get()), 0UL, 0UL) != 0) {
+            fail_fn(CREATE_ERROR("Unable to mark stock mount view target: %s", strerror(errno)));
+            return;
+        }
+    }
+    set_kernel_mount_view_uid(uid);
+}
+
 static void MountInitOverride(fail_fn_t fail_fn, JNIEnv* env) {
     const char* init_etc_dir = "/system/etc/init";
 
@@ -2007,6 +2071,14 @@ static void SpecializeCommon(JNIEnv* env, uid_t uid, gid_t gid, jintArray gids, 
     if (mount_sysprop_overrides) {
         BindMountSyspropOverride(fail_fn, env);
         MountInitOverride(fail_fn, env);
+    }
+
+    if ((runtime_flags & RuntimeFlags::EXPERIMENTAL_STOCK_MOUNT_VIEW) != 0) {
+        if (is_system_server) {
+            fail_fn(CREATE_ERROR("Stock mount view cannot target system_server"));
+        }
+        PrepareStockMountView(uid, fail_fn);
+        runtime_flags &= ~RuntimeFlags::EXPERIMENTAL_STOCK_MOUNT_VIEW;
     }
 
     // If this zygote isn't root, it won't be able to create a process group,

@@ -207,6 +207,8 @@ public final class Zygote {
     /** Whether this process sends a copy of its binder transactions to the PCC audit log. */
     public static final int AUDIT_OUTGOING_TRANSACTIONS = 1 << 27;
 
+    public static final int EXPERIMENTAL_STOCK_MOUNT_VIEW = 1 << 28;
+
     /** No external storage should be mounted. */
     public static final int MOUNT_EXTERNAL_NONE = IVold.REMOUNT_MODE_NONE;
     /** Default external storage should be mounted. */

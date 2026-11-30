@@ -1,0 +1,6 @@
+cc_test_host {
+    name: "stock_mount_view_manifest_test",
+    srcs: ["StockMountViewTest.cpp"],
+    cflags: ["-Wall", "-Wextra", "-Werror"],
+    test_suites: ["general-tests"],
+}
