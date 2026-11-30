@@ -440,6 +440,10 @@ public final class AxSpoofManagerService extends SystemService {
 
     private void refreshNow() {
         if (!mActivated) return;
+        if (Settings.System.getIntForUser(
+                mResolver, TRICKYSTORE_ENABLED_KEY, 1, UserHandle.USER_SYSTEM) != 0) {
+            TrickyStoreService.getInstance().checkRevocationIfDue();
+        }
         try {
             refreshPixelFingerprintIfStale();
         } catch (Exception e) {
