@@ -15,6 +15,7 @@
  */
 package com.android.systemui.statusbar
 
+import android.net.wifi.ScanResult
 import android.content.Context
 import android.util.AttributeSet
 import android.view.View
@@ -47,16 +48,18 @@ class WifiStandardImageView @JvmOverloads constructor(
 
     fun updateView(wifiStandard: Int, enabled: Boolean) {
         val layoutParams = layoutParams as? ViewGroup.MarginLayoutParams
-        if (!enabled || wifiStandard < 4) {
+        if (!enabled || wifiStandard < ScanResult.WIFI_STANDARD_11N) {
             setHidden(layoutParams)
             return
         }
 
+        // ScanResult.WIFI_STANDARD_*: 11n = 4, 11ac = 5, 11ax = 6, 11ad = 7 (60 GHz, no
+        // generation number), 11be = 8 (Wi-Fi 7).
         val iconRes = when (wifiStandard) {
-            4 -> R.drawable.ic_wifi_standard_4
-            5 -> R.drawable.ic_wifi_standard_5
-            6 -> R.drawable.ic_wifi_standard_6
-            7 -> R.drawable.ic_wifi_standard_7
+            ScanResult.WIFI_STANDARD_11N -> R.drawable.ic_wifi_standard_4
+            ScanResult.WIFI_STANDARD_11AC -> R.drawable.ic_wifi_standard_5
+            ScanResult.WIFI_STANDARD_11AX -> R.drawable.ic_wifi_standard_6
+            ScanResult.WIFI_STANDARD_11BE -> R.drawable.ic_wifi_standard_7
             else -> 0
         }
 
