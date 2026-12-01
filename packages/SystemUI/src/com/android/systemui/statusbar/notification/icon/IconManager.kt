@@ -21,9 +21,14 @@ import android.app.Notification.MessagingStyle
 import android.app.Person
 import android.content.Context
 import android.content.pm.LauncherApps
+import android.database.ContentObserver
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.UserHandle
+import android.provider.Settings
 import android.util.Log
 import android.view.View
 import android.widget.ImageView
@@ -101,7 +106,31 @@ constructor(
 
     fun attach() {
         notifCollection.addCollectionListener(entryListener)
+        shadeContext.contentResolver.registerContentObserver(
+            Settings.System.getUriFor(Settings.System.STATUSBAR_COLORED_ICONS),
+            false,
+            coloredIconsObserver,
+            UserHandle.USER_ALL,
+        )
     }
+
+    private val coloredIconsObserver =
+        object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                for (entry in notifCollection.allNotifs) {
+                    updateIconsSafe(entry)
+                }
+            }
+        }
+
+    /** Whether the status bar and shelf show app icons instead of the small icons. */
+    private fun useAppIcons(): Boolean =
+        Settings.System.getIntForUser(
+            shadeContext.contentResolver,
+            Settings.System.STATUSBAR_COLORED_ICONS,
+            0,
+            UserHandle.USER_CURRENT,
+        ) == 1
 
     private val entryListener =
         object : NotifCollectionListener {
@@ -143,7 +172,7 @@ constructor(
             val sbIcon = iconBuilder.createIconView(entry, context)
             sbIcon.scaleType = ImageView.ScaleType.CENTER_INSIDE
             val (normalIconDescriptor, _) = getIconDescriptors(entry)
-            setIcon(entry, normalIconDescriptor, sbIcon)
+            setIcon(entry, normalIconDescriptor, sbIcon, useAppIcons())
             return sbIcon
         }
 
@@ -173,8 +202,9 @@ constructor(
             // Set the icon views' icons
             val (normalIconDescriptor, sensitiveIconDescriptor) = getIconDescriptors(entry)
 
+            val appIcons = useAppIcons()
             try {
-                setIcon(entry, normalIconDescriptor, sbIcon)
+                setIcon(entry, normalIconDescriptor, sbIcon, appIcons)
 
                 if (
                     android.app.Flags.hideStatusBarNotification() &&
@@ -185,7 +215,7 @@ constructor(
                     Log.i(TAG, "EXTRA_HIDE_STATUS_BAR_NOTIFICATION set, hiding the icon.")
                     sbIcon.visibility = View.GONE
                 }
-                setIcon(entry, sensitiveIconDescriptor, shelfIcon)
+                setIcon(entry, sensitiveIconDescriptor, shelfIcon, appIcons)
                 setIcon(entry, sensitiveIconDescriptor, aodIcon)
                 entry.icons =
                     IconPack.buildPack(
@@ -208,7 +238,7 @@ constructor(
             val notificationContentDescription =
                 entry.sbn.notification?.let { iconBuilder.getIconContentDescription(it) }
             iconView.setNotification(entry.sbn, notificationContentDescription)
-            setIcon(entry, normalIconDescriptor, iconView)
+            setIcon(entry, normalIconDescriptor, iconView, useAppIcons())
         }
 
     /**
@@ -236,9 +266,10 @@ constructor(
             val notificationContentDescription =
                 entry.sbn.notification?.let { iconBuilder.getIconContentDescription(it) }
 
+            val appIcons = useAppIcons()
             entry.icons.statusBarIcon?.let {
                 it.setNotification(entry.sbn, notificationContentDescription)
-                setIcon(entry, normalIconDescriptor, it)
+                setIcon(entry, normalIconDescriptor, it, appIcons)
             }
 
             entry.icons.statusBarChipIcon?.let {
@@ -248,7 +279,7 @@ constructor(
 
             entry.icons.shelfIcon?.let {
                 it.setNotification(entry.sbn, notificationContentDescription)
-                setIcon(entry, sensitiveIconDescriptor, it)
+                setIcon(entry, sensitiveIconDescriptor, it, appIcons)
             }
 
             entry.icons.aodIcon?.let {
@@ -407,7 +438,9 @@ constructor(
         entry: NotificationEntry,
         iconDescriptor: StatusBarIcon,
         iconView: StatusBarIconView,
+        useAppIcon: Boolean = false,
     ) {
+        iconView.setIconStyle(useAppIcon)
         iconView.setShowsConversation(showsConversation(entry, iconView, iconDescriptor))
         iconView.setTag(R.id.icon_is_pre_L, entry.targetSdk < Build.VERSION_CODES.LOLLIPOP)
         if (!iconView.set(iconDescriptor)) {
