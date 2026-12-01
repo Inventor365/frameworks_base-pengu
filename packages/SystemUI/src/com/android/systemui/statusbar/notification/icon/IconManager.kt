@@ -16,6 +16,8 @@
 
 package com.android.systemui.statusbar.notification.icon
 
+import android.graphics.drawable.Drawable
+import com.android.systemui.notifications.content.icon.AppIconProvider
 import android.app.Notification
 import android.app.Notification.MessagingStyle
 import android.app.Person
@@ -76,6 +78,7 @@ constructor(
     @Background private val bgCoroutineContext: CoroutineContext,
     @Main private val mainCoroutineContext: CoroutineContext,
     @ShadeDisplayAware private val shadeContext: Context,
+    private val appIconProvider: AppIconProvider,
 ) : ConversationIconManager {
 
     /**
@@ -112,6 +115,12 @@ constructor(
             coloredIconsObserver,
             UserHandle.USER_ALL,
         )
+        shadeContext.contentResolver.registerContentObserver(
+            Settings.System.getUriFor(THEMED_APP_ICONS),
+            false,
+            coloredIconsObserver,
+            UserHandle.USER_ALL,
+        )
     }
 
     private val coloredIconsObserver =
@@ -122,6 +131,28 @@ constructor(
                 }
             }
         }
+
+    /** The themed app icon of the notification rows, when themed app icons are on. */
+    private fun themedAppIcon(entry: NotificationEntry): Drawable? {
+        val themed =
+            Settings.System.getIntForUser(
+                shadeContext.contentResolver,
+                THEMED_APP_ICONS,
+                0,
+                UserHandle.USER_CURRENT,
+            ) == 1
+        if (!themed) return null
+        return try {
+            appIconProvider
+                .getOrFetchAppIcon(entry.sbn.packageName, entry.sbn.user, "statusbar")
+                .constantState
+                ?.newDrawable()
+                ?.mutate()
+        } catch (e: Exception) {
+            Log.w(TAG, "No themed app icon for ${entry.sbn.packageName}", e)
+            null
+        }
+    }
 
     /** Whether the status bar and shelf show app icons instead of the small icons. */
     private fun useAppIcons(): Boolean =
@@ -440,6 +471,7 @@ constructor(
         iconView: StatusBarIconView,
         useAppIcon: Boolean = false,
     ) {
+        iconView.setAppIconOverride(if (useAppIcon) themedAppIcon(entry) else null)
         iconView.setIconStyle(useAppIcon)
         iconView.setShowsConversation(showsConversation(entry, iconView, iconDescriptor))
         iconView.setTag(R.id.icon_is_pre_L, entry.targetSdk < Build.VERSION_CODES.LOLLIPOP)
@@ -615,3 +647,5 @@ interface ConversationIconManager {
      */
     fun setUnimportantConversations(keys: Collection<String>)
 }
+
+private const val THEMED_APP_ICONS = "notification_use_themed_app_icons"

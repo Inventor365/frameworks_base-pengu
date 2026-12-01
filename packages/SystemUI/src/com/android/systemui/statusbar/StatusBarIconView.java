@@ -185,6 +185,7 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
     private float mDozeAmount;
     private final NotificationDozeHelper mDozer;
     private boolean mNewIconStyle;
+    @Nullable private Drawable mAppIconOverride;
 
     public StatusBarIconView(Context context, String slot, StatusBarNotification sbn) {
         this(context, slot, sbn, false);
@@ -404,6 +405,11 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         }
     }
 
+    /** App icon to show instead of the package icon when app icons are used, e.g. themed. */
+    public void setAppIconOverride(@Nullable Drawable icon) {
+        mAppIconOverride = icon;
+    }
+
     public void setIconStyle(boolean iconStyle) {
         if (mNewIconStyle == iconStyle) return;
         mNewIconStyle = iconStyle;
@@ -526,7 +532,9 @@ public class StatusBarIconView extends AnimatedImageView implements StatusIconDi
         String pkgName = statusBarIcon.pkg;
         try {
             if (mNewIconStyle && !TextUtils.equals(pkgName, SYSUI_PKG)) {
-                icon = context.getPackageManager().getApplicationIcon(pkgName);
+                icon = mAppIconOverride != null
+                        ? mAppIconOverride
+                        : context.getPackageManager().getApplicationIcon(pkgName);
             } else {
                 icon = getIcon(context, statusBarIcon);
             }
