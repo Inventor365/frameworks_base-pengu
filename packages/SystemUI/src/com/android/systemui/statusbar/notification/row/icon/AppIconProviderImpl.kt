@@ -25,6 +25,7 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.UserHandle
+import android.provider.Settings
 import com.android.internal.R
 import com.android.launcher3.icons.BaseIconFactory
 import com.android.launcher3.icons.BaseIconFactory.IconOptions
@@ -66,6 +67,16 @@ constructor(
     private val densityDpi: Int
         get() = sysuiContext.resources.configuration.densityDpi
 
+    /** Themed app icons follow the redesign flag, or the user's notification setting. */
+    private fun shouldUseThemedIcons(): Boolean =
+        notificationsRedesignThemedAppIcons() ||
+            Settings.System.getIntForUser(
+                sysuiContext.contentResolver,
+                "notification_use_themed_app_icons",
+                0,
+                UserHandle.USER_CURRENT,
+            ) == 1
+
     private val standardIconFactory: BaseIconFactory
         get() =
             BaseIconFactory(
@@ -74,7 +85,7 @@ constructor(
                 iconBitmapSize = iconSize,
                 // Initialize the controller so that we can support themed icons.
                 themeController =
-                    if (notificationsRedesignThemedAppIcons())
+                    if (shouldUseThemedIcons())
                         MonoIconThemeController(
                             shouldForceThemeIcon = true,
                             colorProvider = { ctx ->
@@ -118,6 +129,8 @@ constructor(
     /** Cache of standard-appearance icons as used in the notification row and guts */
     private val standardCache = AppIconCache(systemClock = systemClock)
 
+    @Volatile private var lastStandardThemed: Boolean? = null
+
     /** Cache of black and white icons for use on AOD */
     private val skeletonCache = AppIconCache(systemClock = systemClock)
 
@@ -125,17 +138,22 @@ constructor(
         packageName: String,
         userHandle: UserHandle,
         instanceKey: String,
-    ): Drawable =
-        standardCache.getOrFetchAppIcon(
+    ): Drawable {
+        val themed = shouldUseThemedIcons()
+        if (themed != lastStandardThemed) {
+            // Icons cached with the other appearance must not be reused.
+            standardCache.purgeCache(emptyList())
+            lastStandardThemed = themed
+        }
+        return standardCache.getOrFetchAppIcon(
             packageName = packageName,
             userHandle = userHandle,
             drawableInstanceKey = instanceKey,
-            createDrawable = {
-                it.createIconDrawable(themed = notificationsRedesignThemedAppIcons())
-            },
+            createDrawable = { it.createIconDrawable(themed = themed) },
         ) {
             fetchAppIconBitmapInfo(standardIconFactory, packageName, userHandle)
         }
+    }
 
     override fun getOrFetchSkeletonAppIcon(packageName: String, userHandle: UserHandle): Drawable =
         skeletonCache.getOrFetchAppIcon(
