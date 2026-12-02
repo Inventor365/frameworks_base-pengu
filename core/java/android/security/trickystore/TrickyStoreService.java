@@ -815,8 +815,7 @@ public class TrickyStoreService {
                     alias, KeyProperties.PURPOSE_SIGN)
                     .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
                     .setDigests(KeyProperties.DIGEST_SHA256)
-                    .setAttestationChallenge(new byte[16])
-                    .setDevicePropertiesAttestationIncluded(true);
+                    .setAttestationChallenge(new byte[16]);
             kpg.initialize(builder.build());
             kpg.generateKeyPair();
             Log.i(TAG, "Attested key generation probe successful");

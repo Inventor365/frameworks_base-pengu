@@ -421,7 +421,10 @@ public final class CertificateHacker {
             bootKey = AttestationUtils.getBootKey();
         }
 
-        byte[] bootHash = rootOfTrustOctet(originalRootOfTrust, 3);
+        byte[] bootHash = AttestationUtils.getBootHashFromProp();
+        if (AttestationUtils.isNullOrZeroBootHash(bootHash)) {
+            bootHash = rootOfTrustOctet(originalRootOfTrust, 3);
+        }
         if (AttestationUtils.isNullOrZeroBootHash(bootHash)) {
             bootHash = AttestationUtils.getBootHash();
         }

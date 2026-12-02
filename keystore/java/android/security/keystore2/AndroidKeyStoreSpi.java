@@ -50,7 +50,6 @@ import android.util.Log;
 import com.android.internal.annotations.VisibleForTesting;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -92,8 +91,6 @@ import java.util.NoSuchElementException;
 import javax.crypto.SecretKey;
 
 import android.security.pif.PlayIntegritySpoofService;
-import android.security.trickystore.TrickyStoreService;
-import android.security.trickystore.CertificateHacker;
 
 /**
  * A java.security.KeyStore interface for the Android KeyStore. An instance of
@@ -123,29 +120,6 @@ public class AndroidKeyStoreSpi extends KeyStoreSpi {
 
     // Defined in RFC 8410.
     private static final String ED25519_OID = "1.3.101.112";
-
-    private static final ThreadLocal<Boolean> sInHack = ThreadLocal.withInitial(() -> Boolean.FALSE);
-    private static volatile String[] sCachedMyPackages;
-
-    private static String[] getMyPackages(int callingUid) {
-        String[] cached = sCachedMyPackages;
-        if (cached != null) {
-            return cached;
-        }
-        try {
-            android.content.pm.IPackageManager pm = android.app.ActivityThread.getPackageManager();
-            if (pm == null) {
-                return null;
-            }
-            String[] packages = pm.getPackagesForUid(callingUid);
-            if (packages != null && packages.length > 0) {
-                sCachedMyPackages = packages;
-            }
-            return packages;
-        } catch (Exception e) {
-            return null;
-        }
-    }
 
     @Override
     public Key engineGetKey(String alias, char[] password) throws NoSuchAlgorithmException,
@@ -246,7 +220,7 @@ public class AndroidKeyStoreSpi extends KeyStoreSpi {
 
         caList[0] = leaf;
 
-        return hackCertificateChainIfNeeded(alias, response.metadata.key, caList);
+        return caList;
     }
 
     @Override
@@ -259,12 +233,7 @@ public class AndroidKeyStoreSpi extends KeyStoreSpi {
 
         byte[] encodedCert = response.metadata.certificate;
         if (encodedCert != null) {
-            X509Certificate leaf = toCertificate(encodedCert);
-            if (leaf == null || leaf.getExtensionValue("1.3.6.1.4.1.11129.2.1.17") == null) {
-                return leaf;
-            }
-            Certificate[] chain = getCertificateChain(alias, response);
-            return chain != null && chain.length > 0 ? chain[0] : leaf;
+            return toCertificate(encodedCert);
         }
 
         encodedCert = response.metadata.certificateChain;
@@ -306,57 +275,6 @@ public class AndroidKeyStoreSpi extends KeyStoreSpi {
             Log.w(NAME, "Cannot read MGF1 Digest setter flag value", e);
             return false;
         }
-    }
-
-    private Certificate[] hackCertificateChainIfNeeded(
-            String alias, KeyDescriptor key, Certificate[] chain) {
-        if (key == null || chain == null || chain.length == 0
-                || "TrickyStoreTeeCheck".equals(alias)
-                || "trickystore_attestation_key".equals(alias)) {
-            return chain;
-        }
-        if (sInHack.get()) {
-            return chain;
-        }
-        sInHack.set(Boolean.TRUE);
-        try {
-            TrickyStoreService service = TrickyStoreService.getInstance();
-            if (!service.hasKeyboxes()) {
-                return chain;
-            }
-
-            // The SPI executes inside the requesting app process. Binder's
-            // calling UID can refer to an unrelated nested Binder transaction.
-            int callingUid = android.os.Process.myUid();
-            String[] packages = getMyPackages(callingUid);
-            if (packages == null) {
-                return chain;
-            }
-            if (service.needHack(callingUid, packages)) {
-                Certificate[] hackedChain = CertificateHacker.hackCertificateChain(chain, packages);
-                if (hackedChain != null) {
-                    if (hackedChain != chain) {
-                        // Also persist replacements for keys created before this code
-                        // ran or before a keybox change. Otherwise each read signs the
-                        // original leaf again and returns different ECDSA bytes.
-                        ByteArrayOutputStream ca = new ByteArrayOutputStream();
-                        for (int i = 1; i < hackedChain.length; i++) {
-                            ca.write(hackedChain[i].getEncoded());
-                        }
-                        mKeyStore.updateSubcomponents(key, hackedChain[0].getEncoded(),
-                                hackedChain.length > 1 ? ca.toByteArray() : null);
-                        Log.d(TAG, "TrickyStore: Updated certificate chain for uid="
-                                + callingUid);
-                    }
-                    return hackedChain;
-                }
-            }
-        } catch (Exception e) {
-            Log.e(TAG, "TrickyStore: Failed to hack certificate chain", e);
-        } finally {
-            sInHack.set(Boolean.FALSE);
-        }
-        return chain;
     }
 
     @Override
