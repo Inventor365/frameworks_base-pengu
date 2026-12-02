@@ -50,6 +50,7 @@ import com.android.server.utils.WatchedArrayMap;
 import com.android.server.utils.WatchedArraySet;
 import com.android.server.utils.WatchedSparseBooleanMatrix;
 import com.android.server.utils.WatchedSparseSetArray;
+import com.android.server.spoof.apphide.AppHidePolicyService;
 
 import java.io.PrintWriter;
 import java.util.Arrays;
@@ -366,11 +367,34 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
     );
 
     private static final Set<String> ROM_PACKAGES_EXACT = Set.of(
-            "lineageos.platform"
+            "lineageos.platform",
+            "android.overlay.lineage"
     );
+
+    private static final String[] ROM_FEATURE_AND_LIB_PREFIXES = {
+            "org.lineageos.",
+            "lineageos.",
+            "com.libremobileos.",
+            "com.crdroid.",
+            "com.android.axion.",
+            "com.axion.",
+            "co.aospa.",
+            "io.chaldeaprjkt.",
+            "org.evolution.",
+            "org.lunaris.",
+            "com.lunaris.",
+            "org.omnirom.",
+            "org.protonaosp.",
+            "org.neoteric.",
+            "com.neoteric.",
+            "com.penguin.",
+            "org.penguin.",
+    };
 
     private static final String[] ROM_PACKAGE_PREFIXES = {
             "org.lineageos.",
+            "lineageos.",
+            "com.android.settings.lineage.",
             "co.aospa.",
             "org.protonaosp.",
             "org.omnirom.",
@@ -379,7 +403,16 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
             "com.libremobileos.",
             "com.crdroid.",
             "io.chaldeaprjkt.",
-            "org.lunaris."
+            "org.evolution.",
+            "org.lunaris.",
+            "com.lunaris.",
+            "com.andromeda.haptics",
+            "org.neoteric.",
+            "com.neoteric.",
+            "com.penguin.",
+            "org.penguin.",
+            "org.clover.",
+            "com.clover.",
     };
 
     public static boolean isHiddenPackage(@Nullable String packageName) {
@@ -398,6 +431,35 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
         return false;
     }
 
+    public static boolean isHiddenRomFeature(@Nullable String featureName) {
+        if (featureName == null) {
+            return false;
+        }
+        for (String prefix : ROM_FEATURE_AND_LIB_PREFIXES) {
+            if (featureName.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean isHiddenRomSharedLibrary(@Nullable String libName) {
+        return isHiddenRomFeature(libName);
+    }
+
+    public static boolean canCallerAccessHiddenPackages(@NonNull Computer snapshot,
+            int callingUid) {
+        final int callingAppId = UserHandle.getAppId(callingUid);
+        if (callingAppId < Process.FIRST_APPLICATION_UID) {
+            return true;
+        }
+        final Pair<PackageStateInternal, SharedUserApi> p =
+                snapshot.getPackageOrSharedUser(callingAppId);
+        final Object callingSetting = p == null ? null
+                : (p.first != null ? p.first : p.second);
+        return canAccessHiddenPackages(snapshot, callingUid, callingSetting);
+    }
+
     public static boolean shouldHideFromUid(@NonNull Computer snapshot, int callingUid,
             @Nullable String targetPackageName) {
         if (!isHiddenPackage(targetPackageName)) {
@@ -411,11 +473,7 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
         if (target != null && target.getAppId() == callingAppId) {
             return false;
         }
-        final Pair<PackageStateInternal, SharedUserApi> p =
-                snapshot.getPackageOrSharedUser(callingAppId);
-        final Object callingSetting = p == null ? null
-                : (p.first != null ? p.first : p.second);
-        return !canAccessHiddenPackages(snapshot, callingUid, callingSetting);
+        return !canCallerAccessHiddenPackages(snapshot, callingUid);
     }
 
     public static boolean shouldHideUidPermissions(@NonNull PackageDataSnapshot snapshot,
@@ -436,6 +494,10 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
                 computer.getPackageOrSharedUser(callingAppId);
         final Object callingSetting = callingPair == null ? null
                 : (callingPair.first != null ? callingPair.first : callingPair.second);
+        final AppHidePolicyService appHide = AppHidePolicyService.get();
+        if (appHide != null && appHide.shouldHideUidPermissions(snapshot, callingUid, targetUid)) {
+            return true;
+        }
         if (canAccessHiddenPackages(computer, callingUid, callingSetting)) {
             return false;
         }
@@ -467,6 +529,10 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
             @Nullable Object callingSetting) {
         final int callingAppId = UserHandle.getAppId(callingUid);
         if (callingAppId < Process.FIRST_APPLICATION_UID) {
+            return true;
+        }
+        final AppHidePolicyService appHide = AppHidePolicyService.get();
+        if (appHide != null && appHide.isUnrestrictedCaller(callingSetting)) {
             return true;
         }
         final int callingUserId = UserHandle.getUserId(callingUid);
@@ -545,6 +611,11 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
                 if (DEBUG_LOGGING || mFeatureConfig.isLoggingEnabled(callingAppId)) {
                     log(callingSetting, targetPkgSetting, "BLOCKED (hidden package)");
                 }
+                return true;
+            }
+            final AppHidePolicyService appHide = AppHidePolicyService.get();
+            if (appHide != null && appHide.shouldHideForAppsFilter(
+                    computer, callingUid, callingSetting, targetPkgSetting.getPackageName())) {
                 return true;
             }
             if (targetAppId < Process.FIRST_APPLICATION_UID) {
