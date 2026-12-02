@@ -319,5 +319,6 @@ public class SystemSettingsValidators {
                 new InclusiveIntegerRangeValidator(10, 90));
         VALIDATORS.put("spoof_pif_enabled", BOOLEAN_VALIDATOR);
         VALIDATORS.put("spoof_trickystore_enabled", BOOLEAN_VALIDATOR);
+        VALIDATORS.put("spoof_apphide_enabled", BOOLEAN_VALIDATOR);
     }
 }
