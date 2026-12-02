@@ -164,6 +164,7 @@ import com.android.server.statusbar.StatusBarManagerInternal;
 import com.android.server.uri.NeededUriGrants;
 import com.android.server.wm.ActivityMetricsLogger.LaunchingState;
 import com.android.server.obscura.ObscuraService;
+import com.android.server.spoof.apphide.AppHidePolicyService;
 import com.android.server.wm.BackgroundActivityStartController.BalVerdict;
 import com.android.server.wm.LaunchParamsController.LaunchParams;
 import com.android.server.wm.TaskFragment.EmbeddingCheckResult;
@@ -947,6 +948,10 @@ class ActivityStarter {
                                     && callerUid != android.os.Process.ROOT_UID) {
                                 return ActivityManager.START_CLASS_NOT_FOUND;
                             }
+                        }
+                        final AppHidePolicyService appHide = AppHidePolicyService.get();
+                        if (appHide != null && appHide.shouldHideActivityLaunch(callerPkg, targetPkg)) {
+                            return ActivityManager.START_CLASS_NOT_FOUND;
                         }
                     }
                     res = resolveToHeavyWeightSwitcherIfNeeded();

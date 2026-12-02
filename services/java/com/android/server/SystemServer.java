@@ -336,6 +336,7 @@ import com.android.server.wm.ActivityTaskManagerService;
 import com.android.server.wm.WindowManagerGlobalLock;
 import com.android.server.wm.WindowManagerService;
 import com.android.server.lineage.health.HealthInterfaceService;
+import com.android.server.spoof.apphide.AppHidePolicyService;
 
 import dalvik.system.VMDebug;
 import dalvik.system.VMRuntime;
@@ -1347,6 +1348,10 @@ public final class SystemServer implements Dumpable {
 
         t.traceBegin("StartThermalManager");
         mSystemServiceManager.startService(ThermalManagerService.class);
+        t.traceEnd();
+
+        t.traceBegin("StartAppHidePolicyService");
+        mSystemServiceManager.startService(new AppHidePolicyService(mSystemContext));
         t.traceEnd();
 
         // Now that the power manager has been started, let the activity manager
