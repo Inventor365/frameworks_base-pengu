@@ -840,6 +840,9 @@ public class ApplicationPackageManager extends PackageManager {
                 }
             };
 
+    private static final String CDS_PACKAGE = "com.google.ambient.streaming";
+    private static final String CDS_HINGE_FEATURE = PackageManager.FEATURE_SENSOR_HINGE_ANGLE;
+
     @Override
     @RavenwoodRedirect
     public boolean hasSystemFeature(String name, int version) {
@@ -849,6 +852,12 @@ public class ApplicationPackageManager extends PackageManager {
         //    * IPC-retrieved system features (lazily cached, requires per-feature IPC)
         // TODO(b/375000483): Refactor all of this logic, including flag queries, into
         // the SystemFeaturesCache class after initial rollout and validation.
+        // Cross-device services keeps its features off on devices it classifies as tablets
+        // (server rollout flag) and classifies devices with a hinge sensor as phones.
+        if (CDS_HINGE_FEATURE.equals(name)
+                && CDS_PACKAGE.equals(ActivityThread.currentPackageName())) {
+            return true;
+        }
         if (PlayIntegritySpoofService.isPhotosPackage(ActivityThread.currentPackageName())) {
             PlayIntegritySpoofService pifService = PlayIntegritySpoofService.getInstance();
             Boolean spoofedResult = pifService.hasSystemFeature(name, version);
