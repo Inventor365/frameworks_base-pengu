@@ -29,13 +29,14 @@ import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.systemui.penguin.rememberShadeBlur
 import com.android.systemui.qs.shared.style.LiquidGlassTune
 import com.android.systemui.statusbar.BlurUtils
+import kotlin.math.roundToInt
 
 /**
  * The backdrop of the large-screen corner panel: the screen corner behind the panel is blurred
  * and dimmed, fading out past the panel's start and bottom edges, instead of the whole screen.
  *
- * The blur is a stack of nested regions anchored at the top end corner, each a little more
- * transparent, so together they cover the panel fully and thin out linearly beyond it.
+ * The blur is one region whose material asks SurfaceFlinger for the corner fade: blurred and
+ * dimmed fully behind the panel, easing out to nothing at the region's edges, in a single pass.
  *
  * @param panel the panel's bounds in the window.
  * @param visibility how far the shade is shown, from 0 to 1.
@@ -59,15 +60,11 @@ internal fun CornerGlassBackdrop(panel: () -> Rect, visibility: () -> Float) {
             dark -> 0.22f
             else -> 0.1f
         } * LiquidGlassTune.qsDimScale()
-    // Every region is composited over the corner each frame, so a few, eased, keep the fade
-    // smooth without the cost of many.
-    val ringCount =
-        LiquidGlassTune.f("corner_rings", DEFAULT_RINGS).toInt().coerceIn(0, MAX_RINGS)
     val fadeSideways = LiquidGlassTune.f("corner_fade_x", FADE_SIDEWAYS)
     val fadeDown = LiquidGlassTune.f("corner_fade_y", FADE_DOWN)
-    val rings = remember(view) { arrayOfNulls<BackgroundBlurDrawable>(MAX_RINGS) }
+    val glass = remember(view) { arrayOfNulls<BackgroundBlurDrawable>(1) }
     val placed = remember { arrayOfNulls<LayoutCoordinates>(1) }
-    DisposableEffect(view) { onDispose { rings.forEach { it?.setVisible(false, false) } } }
+    DisposableEffect(view) { onDispose { glass[0]?.setVisible(false, false) } }
 
     Spacer(
         Modifier.fillMaxSize()
@@ -82,7 +79,7 @@ internal fun CornerGlassBackdrop(panel: () -> Rect, visibility: () -> Float) {
                         bounds.isEmpty ||
                         alpha < 0.01f
                 ) {
-                    hide(rings)
+                    hide(glass)
                     return@drawBehind
                 }
                 val local =
@@ -99,76 +96,73 @@ internal fun CornerGlassBackdrop(panel: () -> Rect, visibility: () -> Float) {
                 val innerY = local.bottom + pad
                 val outerX = (innerX + local.width * fadeSideways).coerceAtMost(size.width)
                 val outerY = (innerY + size.height * fadeDown).coerceAtMost(size.height)
+                val root = view.viewRootImpl
 
-                drawDim(
-                    anchorLeft,
-                    innerX,
-                    innerY,
-                    outerX,
-                    outerY,
-                    Color.Black.copy(alpha = (dim * alpha).coerceIn(0f, 1f)),
-                )
-
-                if (radius <= 0 || ringCount == 0) {
-                    hide(rings)
+                if (radius <= 0 || root == null) {
+                    hide(glass)
+                    drawDim(
+                        anchorLeft,
+                        innerX,
+                        innerY,
+                        outerX,
+                        outerY,
+                        Color.Black.copy(alpha = (dim * alpha).coerceIn(0f, 1f)),
+                    )
                     return@drawBehind
                 }
-                val root = view.viewRootImpl ?: return@drawBehind
-                for (k in ringCount until MAX_RINGS) {
-                    rings[k]?.let { blur ->
-                        blur.setVisible(false, false)
-                        drawIntoCanvas { blur.draw(it.nativeCanvas) }
-                    }
-                }
-                for (k in 0 until ringCount) {
-                    val t = if (ringCount > 1) k / (ringCount - 1f) else 1f
-                    val reachX = outerX + (innerX - outerX) * t
-                    val reachY = outerY + (innerY - outerY) * t
-                    // Ring k lies inside rings 0..k-1, so its alpha is what takes the coverage
-                    // from ring k-1's to ring k's along an eased ramp, which hides the ring edges.
-                    val before = 1f - coverage(k - 1, ringCount)
-                    val ringAlpha =
-                        alpha * if (before <= 0f) 1f else 1f - (1f - coverage(k, ringCount)) / before
-                    val blur =
-                        rings[k]
-                            ?: root.createBackgroundBlurDrawable().also {
-                                it.setXfermode(null)
-                                rings[k] = it
-                            }
-                    val corner = minOf(reachX, reachY) * CORNER_FRACTION
-                    blur.setVisible(true, false)
-                    blur.setColor(0)
-                    blur.setBlurRadius(radius)
-                    blur.setCornerRadius(
-                        0f,
-                        0f,
-                        if (anchorLeft) 0f else corner,
-                        if (anchorLeft) corner else 0f,
+                val blur =
+                    glass[0]
+                        ?: root.createBackgroundBlurDrawable().also {
+                            it.setXfermode(null)
+                            glass[0] = it
+                        }
+                blur.setVisible(true, false)
+                blur.setColor(0)
+                blur.setBlurRadius(radius)
+                blur.setCornerRadius(0f, 0f, 0f, 0f)
+                blur.setAlpha((alpha * 255).toInt().coerceIn(1, 255))
+                blur.setMaterial(
+                    cornerFadeMaterial(!anchorLeft, innerX / outerX, innerY / outerY, dim)
+                )
+                if (anchorLeft) {
+                    blur.setBounds(0, 0, outerX.toInt(), outerY.toInt())
+                } else {
+                    blur.setBounds(
+                        (size.width - outerX).toInt(),
+                        0,
+                        size.width.toInt(),
+                        outerY.toInt(),
                     )
-                    blur.setAlpha((ringAlpha * 255).toInt().coerceIn(1, 255))
-                    if (anchorLeft) {
-                        blur.setBounds(0, 0, reachX.toInt(), reachY.toInt())
-                    } else {
-                        blur.setBounds(
-                            (size.width - reachX).toInt(),
-                            0,
-                            size.width.toInt(),
-                            reachY.toInt(),
-                        )
-                    }
-                    drawIntoCanvas { blur.draw(it.nativeCanvas) }
                 }
+                drawIntoCanvas { blur.draw(it.nativeCanvas) }
             }
     )
 }
 
-private fun DrawScope.hide(rings: Array<BackgroundBlurDrawable?>) {
-    rings.forEach { blur ->
-        blur ?: return@forEach
-        blur.setVisible(false, false)
-        drawIntoCanvas { blur.draw(it.nativeCanvas) }
-    }
+/**
+ * SurfaceFlinger's corner fade material (BlurFilter::kCornerFadeMaterial): the anchor side, the
+ * fully covered share of the region on each axis and the dim, packed below 2^24 as the material
+ * travels to SurfaceFlinger as a float.
+ */
+private fun cornerFadeMaterial(
+    anchorRight: Boolean,
+    innerX: Float,
+    innerY: Float,
+    dim: Float,
+): Int {
+    val fx = (innerX.coerceIn(0f, 1f) * 255).roundToInt()
+    val fy = (innerY.coerceIn(0f, 1f) * 255).roundToInt()
+    val d = (dim.coerceIn(0f, MAX_FADE_DIM) * 50).roundToInt()
+    return CORNER_FADE_MATERIAL or (d shl 17) or ((if (anchorRight) 1 else 0) shl 16) or
+        (fx shl 8) or fy
 }
+
+private fun DrawScope.hide(glass: Array<BackgroundBlurDrawable?>) {
+    val blur = glass[0] ?: return
+    blur.setVisible(false, false)
+    drawIntoCanvas { blur.draw(it.nativeCanvas) }
+}
+
 
 /** An elliptical dim from the top end corner, full up to the inner reach, gone at the outer. */
 private fun DrawScope.drawDim(
@@ -200,19 +194,11 @@ private fun DrawScope.drawDim(
     }
 }
 
-/** The glass coverage past ring [k], easing in from the outer edge to full at the inner one. */
-private fun coverage(k: Int, rings: Int): Float {
-    if (k < 0) return 0f
-    val t = ((k + 1f) / rings).coerceIn(0f, 1f)
-    return t * t * (3f - 2f * t)
-}
-
-private const val DEFAULT_RINGS = 8f
-private const val MAX_RINGS = 32
+private const val CORNER_FADE_MATERIAL = 0x400000
+/** The most the dim can darken, as 5 bits in fiftieths. */
+private const val MAX_FADE_DIM = 0.62f
 private val EDGE_PAD = 24.dp
 /** How far past the panel's start edge the glass fades out, in panel widths. */
 private const val FADE_SIDEWAYS = 0.7f
 /** How far past the panel's bottom the glass fades out, in screen heights. */
 private const val FADE_DOWN = 0.22f
-/** Rounding of each region's bottom start corner, as a fraction of its shorter side. */
-private const val CORNER_FRACTION = 0.6f
