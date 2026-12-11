@@ -7394,9 +7394,11 @@ public final class ActivityRecord extends WindowToken {
         }
 
         // Choose the default behavior when neither the ActivityRecord nor the activity theme have
-        // specified a splash screen style.
+        // specified a splash screen style. A launch from the launcher or SystemUI shows the icon,
+        // also for a task whose process was killed: a bare solid color looked like a flash of the
+        // app's color until its first frame, for as long as the cold start took.
         if (mLaunchSourceType == LAUNCH_SOURCE_TYPE_SYSTEMUI) {
-            return true;
+            return false;
         } else {
             // Need to check sourceRecord in case this activity is launched from a service.
             if (sourceRecord == null) {
@@ -7406,7 +7408,7 @@ public final class ActivityRecord extends WindowToken {
                 return sourceRecord.mSplashScreenStyleSolidColor; // follow previous activity
             } else if (mLaunchSourceType == LAUNCH_SOURCE_TYPE_HOME
                     || launchedFromUid == Process.SHELL_UID) {
-                return !newTask; // only show icon for new task
+                return false;
             }
             // Use an icon if the activity was launched from System for the first start.
             // Otherwise, must use solid color splash screen.
