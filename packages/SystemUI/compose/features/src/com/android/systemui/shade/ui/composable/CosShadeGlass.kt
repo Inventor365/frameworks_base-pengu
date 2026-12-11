@@ -39,6 +39,8 @@ private val Shades = setOf<OverlayKey>(Overlays.NotificationsShade, Overlays.Qui
 @Composable
 fun CosShadeGlass(state: SceneTransitionLayoutState, launchingActivity: StateFlow<Boolean>) {
     if (!rememberCosFeature(CosFeature.ShadeLook)) return
+    // The large-screen corner panel blurs only the corner behind it.
+    if (com.android.systemui.penguin.CornerGlass.active) return
     val dark = isSystemInDarkTheme()
     // Fade the glass out while an app launches from the shade, or the app shows blurred for a
     // frame.

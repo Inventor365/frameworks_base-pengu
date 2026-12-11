@@ -45,6 +45,7 @@ import com.android.systemui.desktop.DesktopModeRepository
 import com.android.systemui.display.data.repository.FocusedDisplayRepository
 import com.android.systemui.dump.DumpManager
 import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
+import com.android.systemui.penguin.CornerGlass
 import com.android.systemui.plugins.statusbar.StatusBarStateController
 import com.android.systemui.scene.shared.flag.DepthControllerCleanupFlag
 import com.android.systemui.shade.ShadeExpansionChangeEvent
@@ -304,7 +305,10 @@ constructor(
             } else {
                 0f
             }
-        var shadeRadius = max(combinedBlur, wakeAndUnlockBlurRadius)
+        // The large-screen corner panel blurs only the corner behind it, not the whole window.
+        var shadeRadius =
+            if (CornerGlass.active) wakeAndUnlockBlurRadius
+            else max(combinedBlur, wakeAndUnlockBlurRadius)
 
         if (areBlursDisabledForAppLaunch || blursDisabledForUnlock) {
             shadeRadius = 0f
@@ -521,6 +525,7 @@ constructor(
             keyguardStateController.addCallback(keyguardStateCallback)
         }
         statusBarStateController.addCallback(statusBarStateCallback)
+        CornerGlass.addListener { scheduleUpdate() }
         notificationShadeWindowController.setScrimsVisibilityListener {
             // Stop blur effect when scrims is opaque to avoid unnecessary GPU composition.
             visibility ->

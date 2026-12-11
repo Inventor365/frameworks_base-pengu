@@ -111,6 +111,8 @@ fun ContentScope.OverlayShade(
     cosPanel: Boolean = false,
     /** Width of the floating panel, instead of [Dimensions.PanelWidth]. */
     panelWidth: Dp? = null,
+    /** Blur only the screen corner behind the panel on large screens, not the whole screen. */
+    cornerGlass: Boolean = panelWidth != null,
     content: @Composable () -> Unit,
 ) {
     val isFullWidth = LocalSceneContainerPreloadedResources.current.isFullWidthShade
@@ -130,6 +132,18 @@ fun ContentScope.OverlayShade(
     val layoutDirection = LocalLayoutDirection.current
     var width by remember { mutableIntStateOf(0) }
     var windowTop by remember { mutableFloatStateOf(0f) }
+    // A large-screen panel floats in its corner like a control centre: only the corner behind it
+    // is blurred, fading out past it. A panel of its own width also drops the card behind its
+    // tiles.
+    val cornerBackdrop = cornerGlass && !spanWide && !isFullWidth
+    val bareCorner = cornerBackdrop && panelWidth != null
+    var panelBounds by remember { androidx.compose.runtime.mutableStateOf(Rect.Zero) }
+    androidx.compose.runtime.DisposableEffect(cornerBackdrop) {
+        if (cornerBackdrop) com.android.systemui.penguin.CornerGlass.acquire()
+        onDispose {
+            if (cornerBackdrop) com.android.systemui.penguin.CornerGlass.release()
+        }
+    }
     // Lunaris bows every Quick Settings row by its depth while the panels switch.
     val rootView = androidx.compose.ui.platform.LocalView.current
     val lunarisArc =
@@ -206,11 +220,18 @@ fun ContentScope.OverlayShade(
           LocalCosSwitchMotion provides switchMotion,
           LocalLunarisSwitchArc provides lunarisArc,
       ) {
+        if (cornerBackdrop) {
+            val visibility = remember(layoutState, contentKey) { { overlayShown(this@OverlayShade) } }
+            CornerGlassBackdrop(panel = { panelBounds }, visibility = visibility)
+        }
         OverlayScrim(
             // The COS backdrop behind both shades is the same glass, so neither dims it further;
             // otherwise a Quick Settings style without the COS panel darkens its shade alone.
             showBackgroundColor =
-                enableTransparency && !cosPanel && !rememberCosFeature(CosFeature.ShadeLook),
+                enableTransparency &&
+                    !cosPanel &&
+                    !cornerBackdrop &&
+                    !rememberCosFeature(CosFeature.ShadeLook),
             onClicked = onScrimClicked,
         )
 
@@ -226,8 +247,9 @@ fun ContentScope.OverlayShade(
         ) {
             Panel(
                 enableTransparency = enableTransparency,
-                cosPanel = cosPanel,
-                solidTone = if (enableTransparency) Color.Transparent else solidTone,
+                cosPanel = cosPanel || bareCorner,
+                solidTone =
+                    if (enableTransparency || bareCorner) Color.Transparent else solidTone,
                 spec = panelSpec,
                 modifier =
                     Modifier.overscroll(verticalOverscrollEffect)
@@ -253,6 +275,7 @@ fun ContentScope.OverlayShade(
                         // onLayoutRectChanged.
                         .onPlaced { coordinates ->
                             val bounds = coordinates.boundsInWindow()
+                            if (cornerBackdrop) panelBounds = bounds
                             val isTopRounded = panelSpec.isFloating
                             val bottomCornerRadius: Float =
                                 if (isTopRounded) {
@@ -278,6 +301,25 @@ fun ContentScope.OverlayShade(
       }
     }
 }
+
+/** How far [scope]'s overlay is shown, with the glass leading the panel in and out. */
+private fun overlayShown(scope: ContentScope): Float {
+    val state = scope.layoutState
+    val key = scope.contentKey
+    val transition = state.currentTransition
+    val shown =
+        when {
+            transition?.toContent == key -> transition!!.progress
+            transition?.fromContent == key -> 1f - transition!!.progress
+            state.transitionState.currentOverlays.any { it == key } -> 1f
+            else -> 0f
+        }
+    return androidx.compose.animation.core.LinearOutSlowInEasing.transform(
+        (shown / CORNER_GLASS_LEAD).coerceIn(0f, 1f)
+    )
+}
+
+private const val CORNER_GLASS_LEAD = 0.35f
 
 @Composable
 private fun ContentScope.Panel(

@@ -177,6 +177,9 @@ constructor(
             statusBarHeightPx = viewModel.statusBarHeightPx,
             enableTransparency = viewModel.isTransparencyEnabled,
             cosPanel = rememberCosFeature(CosFeature.ShadeLook),
+            // With the Penguin Quick Settings style (1) on a large screen, the notifications blur
+            // only the corner behind them, like the Quick Settings panel.
+            cornerGlass = secureIntSetting("qs_panel_style", 0) == 1,
             // Without shade blur, the notifications sit on the AOSP dual tone over the panel.
             solidTone =
                 androidx.compose.ui.graphics.Color(

@@ -669,6 +669,9 @@ object LiquidGlassTune {
 
     private fun userScale(key: String): Float = (user[key] ?: 100).coerceIn(0, 200) / 100f
 
+    /** The Liquid Glass dim setting as a scale, 1 by default. */
+    fun qsDimScale(): Float = userScale(QS_DIM)
+
     private fun scaleAlpha(color: Int, scale: Float): Int {
         val a = ((color ushr 24) * scale).toInt().coerceIn(0, 255)
         return (a shl 24) or (color and 0xFFFFFF)
