@@ -208,6 +208,11 @@ public final class RenderNode {
      * @hide
      */
     public final long mNativeRenderNode;
+
+    private Matrix mEdgeBounceMatrix;
+    private boolean mHasEdgeBounce;
+    private float mEdgeBounceX;
+    private float mEdgeBounceY;
     private final AnimationHost mAnimationHost;
     private RecordingCanvas mCurrentRecordingCanvas;
 
@@ -488,6 +493,7 @@ public final class RenderNode {
             throw new IllegalStateException(
                     "Recording currently in progress - missing #endRecording() call?");
         }
+        clearEdgeBounce();
         mCurrentRecordingCanvas = RecordingCanvas.obtain(this, width, height);
         return mCurrentRecordingCanvas;
     }
@@ -808,6 +814,34 @@ public final class RenderNode {
         }
 
         throw new IllegalArgumentException("Unrecognized outline?");
+    }
+
+    /**
+     * Offsets the drawn content for a scroll edge bounce until the next recording. Only touches
+     * the animation matrix, so the View translation and touch mapping stay unchanged.
+     *
+     * @hide
+     */
+    public void addEdgeBounce(float dx, float dy) {
+        if (mEdgeBounceMatrix == null) mEdgeBounceMatrix = new Matrix();
+        if (!mHasEdgeBounce) {
+            if (nGetAnimationMatrix(mNativeRenderNode, mEdgeBounceMatrix.ni())) return;
+            mHasEdgeBounce = true;
+            mEdgeBounceX = 0f;
+            mEdgeBounceY = 0f;
+        }
+        mEdgeBounceX += dx;
+        mEdgeBounceY += dy;
+        mEdgeBounceMatrix.setTranslate(mEdgeBounceX, mEdgeBounceY);
+        nSetAnimationMatrix(mNativeRenderNode, mEdgeBounceMatrix.ni());
+    }
+
+    private void clearEdgeBounce() {
+        if (!mHasEdgeBounce) return;
+        mHasEdgeBounce = false;
+        mEdgeBounceX = 0f;
+        mEdgeBounceY = 0f;
+        nSetAnimationMatrix(mNativeRenderNode, 0);
     }
 
     /** @hide */

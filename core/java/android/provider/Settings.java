@@ -5522,6 +5522,41 @@ public final class Settings {
         public static final String BLUR_INTENSITY = "blur_intensity";
 
         /**
+         * Whether scroll edges bounce with a spring instead of stretching, in every app.
+         * @hide
+         */
+        @Readable
+        public static final String SETTINGS_SPRING_SCROLL = "settings_spring_scroll";
+
+        /**
+         * Spring stiffness of the scroll edge bounce (50-1000).
+         * @hide
+         */
+        @Readable
+        public static final String SETTINGS_SCROLL_STIFFNESS = "settings_scroll_stiffness";
+
+        /**
+         * Damping ratio of the scroll edge bounce in percent (20-100).
+         * @hide
+         */
+        @Readable
+        public static final String SETTINGS_SCROLL_DAMPING = "settings_scroll_damping";
+
+        /**
+         * Maximum scroll edge bounce in percent of the scrolling view (5-30).
+         * @hide
+         */
+        @Readable
+        public static final String SETTINGS_SCROLL_STRETCH = "settings_scroll_stretch";
+
+        /**
+         * How much fling velocity becomes edge bounce, in percent (0-100).
+         * @hide
+         */
+        @Readable
+        public static final String SETTINGS_SCROLL_VELOCITY = "settings_scroll_velocity";
+
+        /**
          * The user selected min refresh rate in frames per second. If infinite, the user wants
          * the highest possible refresh rate.
          *

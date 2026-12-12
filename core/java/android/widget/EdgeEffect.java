@@ -25,6 +25,7 @@ import android.compat.Compatibility;
 import android.compat.annotation.ChangeId;
 import android.compat.annotation.EnabledSince;
 import android.compat.annotation.UnsupportedAppUsage;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.BlendMode;
@@ -35,6 +36,7 @@ import android.graphics.RecordingCanvas;
 import android.graphics.Rect;
 import android.graphics.RenderNode;
 import android.os.Build;
+import android.provider.Settings;
 import android.util.AttributeSet;
 import android.view.animation.AnimationUtils;
 import android.view.animation.DecelerateInterpolator;
@@ -92,6 +94,11 @@ public class EdgeEffect {
     private static final int TYPE_STRETCH = 1;
 
     /**
+     * Use a spring bounce that moves the content (Settings.System.SETTINGS_SPRING_SCROLL).
+     */
+    private static final int TYPE_BOUNCE = 2;
+
+    /**
      * The velocity threshold before the spring animation is considered settled.
      * The idea here is that velocity should be less than 0.1 pixel per second.
      */
@@ -136,7 +143,7 @@ public class EdgeEffect {
     private static final float ON_ABSORB_VELOCITY_ADJUSTMENT = 13f;
 
     /** @hide */
-    @IntDef({TYPE_NONE, TYPE_GLOW, TYPE_STRETCH})
+    @IntDef({TYPE_NONE, TYPE_GLOW, TYPE_STRETCH, TYPE_BOUNCE})
     @Retention(RetentionPolicy.SOURCE)
     public @interface EdgeEffectType {
     }
@@ -225,6 +232,12 @@ public class EdgeEffect {
      */
     private @EdgeEffectType int mEdgeEffectType = TYPE_GLOW;
     private Matrix mTmpMatrix = null;
+    @Nullable private final ContentResolver mResolver;
+    private boolean mBounce;
+    private float mBounceStiffness = 200f;
+    private float mBounceDamping = 0.5f;
+    private float mBounceLimit = 0.15f;
+    private float mBounceVelocity = 0.25f;
     private float[] mTmpPoints = null;
 
     /**
@@ -248,6 +261,8 @@ public class EdgeEffect {
         mEdgeEffectType = Compatibility.isChangeEnabled(USE_STRETCH_EDGE_EFFECT_BY_DEFAULT)
                 ? TYPE_STRETCH : TYPE_GLOW;
         a.recycle();
+        mResolver = context.getContentResolver();
+        refreshBounce();
 
         mPaint.setAntiAlias(true);
         mPaint.setColor((themeColor & 0xffffff) | 0x33000000);
@@ -259,9 +274,50 @@ public class EdgeEffect {
     private int getCurrentEdgeEffectBehavior() {
         if (!ValueAnimator.areAnimatorsEnabled()) {
             return TYPE_NONE;
+        } else if (mEdgeEffectType == TYPE_STRETCH && mBounce) {
+            return TYPE_BOUNCE;
         } else {
             return mEdgeEffectType;
         }
+    }
+
+    private static boolean isSpring(int behavior) {
+        return behavior == TYPE_STRETCH || behavior == TYPE_BOUNCE;
+    }
+
+    /** Reads the bounce settings; called when an effect starts so a running one stays stable. */
+    private void refreshBounce() {
+        if (mResolver == null) {
+            mBounce = false;
+            return;
+        }
+        try {
+            mBounce = Settings.System.getInt(mResolver,
+                    Settings.System.SETTINGS_SPRING_SCROLL, 1) != 0;
+            if (!mBounce) return;
+            mBounceStiffness = clamp(Settings.System.getInt(mResolver,
+                    Settings.System.SETTINGS_SCROLL_STIFFNESS, 200), 50, 1000);
+            mBounceDamping = Math.min(0.99f, clamp(Settings.System.getInt(mResolver,
+                    Settings.System.SETTINGS_SCROLL_DAMPING, 50), 20, 100) / 100f);
+            mBounceLimit = clamp(Settings.System.getInt(mResolver,
+                    Settings.System.SETTINGS_SCROLL_STRETCH, 15), 5, 30) / 100f;
+            mBounceVelocity = clamp(Settings.System.getInt(mResolver,
+                    Settings.System.SETTINGS_SCROLL_VELOCITY, 25), 0, 100) / 100f;
+        } catch (RuntimeException e) {
+            mBounce = false;
+        }
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
+    /** Resisted content offset in pixels for a pull of {@code pull} pixels. */
+    private float bounceOffset(float pull, float extent) {
+        float limit = extent * mBounceLimit;
+        if (limit <= 0f) return 0f;
+        float resisted = Math.abs(pull) * 0.5f;
+        return Math.copySign(limit * resisted / (limit + resisted), pull);
     }
 
     /**
@@ -339,6 +395,7 @@ public class EdgeEffect {
      *                     Values may be from 0-1.
      */
     public void onPull(float deltaDistance, float displacement) {
+        if (mState == STATE_IDLE) refreshBounce();
         int edgeEffectBehavior = getCurrentEdgeEffectBehavior();
         if (edgeEffectBehavior == TYPE_NONE) {
             finish();
@@ -351,10 +408,10 @@ public class EdgeEffect {
             return;
         }
         if (mState != STATE_PULL) {
-            if (edgeEffectBehavior == TYPE_STRETCH) {
+            if (isSpring(edgeEffectBehavior)) {
                 // Restore the mPullDistance to the fraction it is currently showing -- we want
                 // to "catch" the current stretch value.
-                mPullDistance = mDistance;
+                mPullDistance = Math.max(0f, mDistance);
             } else {
                 mGlowScaleY = Math.max(PULL_GLOW_BEGIN, mGlowScaleY);
             }
@@ -365,7 +422,7 @@ public class EdgeEffect {
         mDuration = PULL_TIME;
 
         mPullDistance += deltaDistance;
-        if (edgeEffectBehavior == TYPE_STRETCH) {
+        if (isSpring(edgeEffectBehavior)) {
             // Don't allow stretch beyond 1
             mPullDistance = Math.min(1f, mPullDistance);
         }
@@ -388,7 +445,7 @@ public class EdgeEffect {
 
         mGlowAlphaFinish = mGlowAlpha;
         mGlowScaleYFinish = mGlowScaleY;
-        if (edgeEffectBehavior == TYPE_STRETCH && mDistance == 0) {
+        if (isSpring(edgeEffectBehavior) && mDistance == 0) {
             mState = STATE_IDLE;
         }
     }
@@ -427,9 +484,10 @@ public class EdgeEffect {
         if (edgeEffectBehavior == TYPE_NONE) {
             return 0f;
         }
-        float finalDistance = Math.max(0f, deltaDistance + mDistance);
-        float delta = finalDistance - mDistance;
-        if (delta == 0f && mDistance == 0f) {
+        float current = Math.max(0f, mDistance);
+        float finalDistance = Math.max(0f, deltaDistance + current);
+        float delta = finalDistance - current;
+        if (delta == 0f && current == 0f) {
             return 0f; // No pull, don't do anything.
         }
 
@@ -453,7 +511,7 @@ public class EdgeEffect {
      * @return The pull distance that must be released to remove the showing effect.
      */
     public float getDistance() {
-        return mDistance;
+        return Math.max(0f, mDistance);
     }
 
     /**
@@ -492,8 +550,16 @@ public class EdgeEffect {
      * @param velocity Velocity at impact in pixels per second.
      */
     public void onAbsorb(int velocity) {
+        if (mState == STATE_IDLE) refreshBounce();
         int edgeEffectBehavior = getCurrentEdgeEffectBehavior();
-        if (edgeEffectBehavior == TYPE_STRETCH) {
+        if (edgeEffectBehavior == TYPE_BOUNCE) {
+            mState = STATE_RECEDE;
+            // The spring runs on pull distance, which is about twice the drawn offset.
+            float limit = mHeight * mBounceLimit;
+            float maximum = 2f * limit * (float) Math.sqrt(mBounceStiffness);
+            mVelocity = Math.max(-maximum, Math.min(maximum, 2f * velocity * mBounceVelocity));
+            mStartTime = AnimationUtils.currentAnimationTimeMillis();
+        } else if (edgeEffectBehavior == TYPE_STRETCH) {
             mState = STATE_RECEDE;
             mVelocity = velocity * ON_ABSORB_VELOCITY_ADJUSTMENT;
             mStartTime = AnimationUtils.currentAnimationTimeMillis();
@@ -603,9 +669,10 @@ public class EdgeEffect {
             mPaint.setAlpha((int) (0xff * mGlowAlpha));
             canvas.drawCircle(centerX, centerY, mRadius, mPaint);
             canvas.restoreToCount(count);
-        } else if (edgeEffectBehavior == TYPE_STRETCH && canvas instanceof RecordingCanvas) {
+        } else if (isSpring(edgeEffectBehavior) && canvas instanceof RecordingCanvas) {
+            final boolean bounce = edgeEffectBehavior == TYPE_BOUNCE;
             if (mState == STATE_RECEDE) {
-                updateSpring();
+                updateSpring(bounce);
             }
             if (mDistance != 0f) {
                 RecordingCanvas recordingCanvas = (RecordingCanvas) canvas;
@@ -650,7 +717,11 @@ public class EdgeEffect {
                 float vecY = dampStretchVector(Math.max(-1f, Math.min(1f, y / height)));
 
                 boolean hasValidVectors = Float.isFinite(vecX) && Float.isFinite(vecY);
-                if (right > left && bottom > top && mWidth > 0 && mHeight > 0 && hasValidVectors) {
+                if (bounce) {
+                    if (right > left && bottom > top && Float.isFinite(x) && Float.isFinite(y)) {
+                        renderNode.addEdgeBounce(bounceOffset(x, width), bounceOffset(y, height));
+                    }
+                } else if (right > left && bottom > top && mWidth > 0 && mHeight > 0 && hasValidVectors) {
                     renderNode.stretch(
                         vecX, // horizontal stretch intensity
                         vecY, // vertical stretch intensity
@@ -746,7 +817,7 @@ public class EdgeEffect {
         }
     }
 
-    private void updateSpring() {
+    private void updateSpring(boolean bounce) {
         final long time = AnimationUtils.currentAnimationTimeMillis();
         final float deltaT = (time - mStartTime) / 1000f; // Convert from millis to seconds
         if (deltaT < 0.001f) {
@@ -754,7 +825,7 @@ public class EdgeEffect {
         }
         mStartTime = time;
 
-        if (Math.abs(mVelocity) <= LINEAR_VELOCITY_TAKE_OVER
+        if (!bounce && Math.abs(mVelocity) <= LINEAR_VELOCITY_TAKE_OVER
                 && Math.abs(mDistance * mHeight) < LINEAR_DISTANCE_TAKE_OVER
                 && Math.signum(mVelocity) == -Math.signum(mDistance)
         ) {
@@ -772,17 +843,19 @@ public class EdgeEffect {
             }
             return;
         }
-        final double mDampedFreq = NATURAL_FREQUENCY * Math.sqrt(1 - DAMPING_RATIO * DAMPING_RATIO);
+        final double naturalFreq = bounce ? Math.sqrt(mBounceStiffness) : NATURAL_FREQUENCY;
+        final double dampingRatio = bounce ? mBounceDamping : DAMPING_RATIO;
+        final double mDampedFreq = naturalFreq * Math.sqrt(1 - dampingRatio * dampingRatio);
 
         // We're always underdamped, so we can use only those equations:
         double cosCoeff = mDistance * mHeight;
-        double sinCoeff = (1 / mDampedFreq) * (DAMPING_RATIO * NATURAL_FREQUENCY
+        double sinCoeff = (1 / mDampedFreq) * (dampingRatio * naturalFreq
                 * mDistance * mHeight + mVelocity);
-        double distance = Math.pow(Math.E, -DAMPING_RATIO * NATURAL_FREQUENCY * deltaT)
+        double distance = Math.pow(Math.E, -dampingRatio * naturalFreq * deltaT)
                 * (cosCoeff * Math.cos(mDampedFreq * deltaT)
                 + sinCoeff * Math.sin(mDampedFreq * deltaT));
-        double velocity = distance * (-NATURAL_FREQUENCY) * DAMPING_RATIO
-                + Math.pow(Math.E, -DAMPING_RATIO * NATURAL_FREQUENCY * deltaT)
+        double velocity = distance * (-naturalFreq) * dampingRatio
+                + Math.pow(Math.E, -dampingRatio * naturalFreq * deltaT)
                 * (-mDampedFreq * cosCoeff * Math.sin(mDampedFreq * deltaT)
                 + mDampedFreq * sinCoeff * Math.cos(mDampedFreq * deltaT));
         mDistance = (float) distance / mHeight;
@@ -791,7 +864,7 @@ public class EdgeEffect {
             mDistance = 1f;
             mVelocity = 0f;
         }
-        if (isAtEquilibrium()) {
+        if (bounce ? isBounceAtRest() : isAtEquilibrium()) {
             mDistance = 0;
             mVelocity = 0;
         }
@@ -826,6 +899,11 @@ public class EdgeEffect {
         // it gets very close to its destination.
         return displacement < 0 || (Math.abs(velocity) < VELOCITY_THRESHOLD
                 && displacement < VALUE_THRESHOLD);
+    }
+
+    /** The bounce may overshoot past the edge, so it settles on both sides of zero. */
+    private boolean isBounceAtRest() {
+        return Math.abs(mDistance * mHeight) < 0.25f && Math.abs(mVelocity) < 10f;
     }
 
     private float dampStretchVector(float normalizedVec) {
