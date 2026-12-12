@@ -238,6 +238,10 @@ public class EdgeEffect {
     private float mBounceDamping = 0.5f;
     private float mBounceLimit = 0.15f;
     private float mBounceVelocity = 0.25f;
+    @Nullable private RenderNode mBounceNode;
+    private int mBounceGeneration;
+    private float mBounceDx;
+    private float mBounceDy;
     private float[] mTmpPoints = null;
 
     /**
@@ -359,6 +363,14 @@ public class EdgeEffect {
      * After this call {@link #isFinished()} will return true.
      */
     public void finish() {
+        // Compose draws a mirrored effect and finishes it in the same frame; take back the
+        // offset it added so it does not cancel the real one.
+        if (mBounceNode != null) {
+            if (mBounceNode.getEdgeBounceGeneration() == mBounceGeneration) {
+                mBounceNode.addEdgeBounce(-mBounceDx, -mBounceDy);
+            }
+            mBounceNode = null;
+        }
         mState = STATE_IDLE;
         mDistance = 0;
         mVelocity = 0;
@@ -719,7 +731,18 @@ public class EdgeEffect {
                 boolean hasValidVectors = Float.isFinite(vecX) && Float.isFinite(vecY);
                 if (bounce) {
                     if (right > left && bottom > top && Float.isFinite(x) && Float.isFinite(y)) {
-                        renderNode.addEdgeBounce(bounceOffset(x, width), bounceOffset(y, height));
+                        float dx = bounceOffset(x, width);
+                        float dy = bounceOffset(y, height);
+                        int generation = renderNode.getEdgeBounceGeneration();
+                        if (mBounceNode != renderNode || mBounceGeneration != generation) {
+                            mBounceNode = renderNode;
+                            mBounceGeneration = generation;
+                            mBounceDx = 0f;
+                            mBounceDy = 0f;
+                        }
+                        mBounceDx += dx;
+                        mBounceDy += dy;
+                        renderNode.addEdgeBounce(dx, dy);
                     }
                 } else if (right > left && bottom > top && mWidth > 0 && mHeight > 0 && hasValidVectors) {
                     renderNode.stretch(

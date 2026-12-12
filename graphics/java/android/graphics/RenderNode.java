@@ -213,6 +213,8 @@ public final class RenderNode {
     private boolean mHasEdgeBounce;
     private float mEdgeBounceX;
     private float mEdgeBounceY;
+    private int mEdgeBounceGeneration;
+    private Rect mClipRect;
     private final AnimationHost mAnimationHost;
     private RecordingCanvas mCurrentRecordingCanvas;
 
@@ -695,6 +697,22 @@ public final class RenderNode {
      */
     public boolean setClipRect(@Nullable Rect rect) {
         if (rect == null) {
+            mClipRect = null;
+        } else if (mClipRect == null) {
+            mClipRect = new Rect(rect);
+        } else {
+            mClipRect.set(rect);
+        }
+        if (mHasEdgeBounce) {
+            applyEdgeBounceClip();
+            return true;
+        }
+        return applyClipRect();
+    }
+
+    private boolean applyClipRect() {
+        Rect rect = mClipRect;
+        if (rect == null) {
             return nSetClipBoundsEmpty(mNativeRenderNode);
         } else {
             return nSetClipBounds(mNativeRenderNode, rect.left, rect.top, rect.right, rect.bottom);
@@ -834,14 +852,48 @@ public final class RenderNode {
         mEdgeBounceY += dy;
         mEdgeBounceMatrix.setTranslate(mEdgeBounceX, mEdgeBounceY);
         nSetAnimationMatrix(mNativeRenderNode, mEdgeBounceMatrix.ni());
+        applyEdgeBounceClip();
+    }
+
+    // The clip is in local coordinates and would move with the bounce; shift it back so content
+    // stays clipped where it was on screen (e.g. under a header drawn above a list).
+    private void applyEdgeBounceClip() {
+        float l, t, r, b;
+        if (mClipRect != null) {
+            l = mClipRect.left;
+            t = mClipRect.top;
+            r = mClipRect.right;
+            b = mClipRect.bottom;
+        } else if (getClipToBounds()) {
+            l = 0;
+            t = 0;
+            r = getWidth();
+            b = getHeight();
+        } else {
+            return;
+        }
+        nSetClipBounds(mNativeRenderNode, Math.round(l - mEdgeBounceX), Math.round(t - mEdgeBounceY),
+                Math.round(r - mEdgeBounceX), Math.round(b - mEdgeBounceY));
+    }
+
+    /**
+     * Changes every time a new recording starts, so an edge effect can tell whether its bounce
+     * offset still applies to this node.
+     *
+     * @hide
+     */
+    public int getEdgeBounceGeneration() {
+        return mEdgeBounceGeneration;
     }
 
     private void clearEdgeBounce() {
+        mEdgeBounceGeneration++;
         if (!mHasEdgeBounce) return;
         mHasEdgeBounce = false;
         mEdgeBounceX = 0f;
         mEdgeBounceY = 0f;
         nSetAnimationMatrix(mNativeRenderNode, 0);
+        applyClipRect();
     }
 
     /** @hide */
