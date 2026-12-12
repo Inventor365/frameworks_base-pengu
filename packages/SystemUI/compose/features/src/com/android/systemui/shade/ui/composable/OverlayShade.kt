@@ -59,6 +59,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -352,11 +353,26 @@ private fun ContentScope.Panel(
                 color.copy(alpha = color.alpha * switchAlpha),
                 spec,
             )
+    // A full-width panel fills the screen with square corners, which the screen's own corners
+    // hide only at full size: scaled while it reveals or switches, it showed as a box. Round it
+    // like the screen so it shrinks into a card instead.
+    val context = LocalContext.current
+    val screenCorner =
+        remember(context, spec.isFloating) {
+            if (spec.isFloating) 0f
+            else
+                com.android.internal.policy.ScreenDecorationsUtils.getWindowCornerRadius(context)
+        }
     Box(
         modifier =
             modifier
                 .disableSwipesWhenScrolling()
                 .onSizeChanged { panelWidth = it.width }
+                .thenIf(screenCorner > 0f) {
+                    Modifier.clip(
+                        androidx.compose.foundation.shape.RoundedCornerShape(screenCorner)
+                    )
+                }
                 .then(background)
     ) {
         Column(
