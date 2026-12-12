@@ -41,6 +41,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StyleRes;
 
+import com.android.systemui.qs.shared.style.GlassDialogs;
 import com.android.systemui.Dependency;
 import com.android.systemui.animation.DialogTransitionAnimator;
 import com.android.systemui.broadcast.BroadcastDispatcher;
@@ -284,7 +285,7 @@ public class SystemUIDialog extends AlertDialog {
             DialogDelegate<SystemUIDialog> delegate,
             boolean shouldAcsdDismissDialog,
             boolean isTransient) {
-        super(context, theme);
+        super(GlassDialogs.context(context), theme);
         mContext = context;
         mDialogTransitionAnimator = dialogTransitionAnimator;
         mBlurInteractor = blurInteractor;
@@ -309,6 +310,7 @@ public class SystemUIDialog extends AlertDialog {
         mDelegate.beforeCreate(this, savedInstanceState);
         super.onCreate(savedInstanceState);
         mDelegate.onCreate(this, savedInstanceState);
+        GlassDialogs.apply(this, getWindow().getDecorView());
 
         Configuration config = getContext().getResources().getConfiguration();
         mLastConfigurationWidthDp = config.screenWidthDp;
@@ -726,6 +728,7 @@ public class SystemUIDialog extends AlertDialog {
         final TypedValue outValue = new TypedValue();
         context.getTheme().resolveAttribute(android.R.attr.windowBackground, outValue, true);
         viewWithBackground.setBackground(context.getDrawable(outValue.resourceId));
+        GlassDialogs.apply(this, viewWithBackground);
     }
 
     /**
