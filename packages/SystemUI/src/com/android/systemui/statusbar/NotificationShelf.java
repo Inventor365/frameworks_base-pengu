@@ -114,6 +114,7 @@ public class NotificationShelf extends ActivatableNotificationView {
     private float mActualWidth = -1;
     private int mMaxIconsOnLockscreen;
     private boolean mDisableNotificationShelfOnKeyguard;
+    private boolean mCardStack;
     private boolean mCanModifyColorOfNotifications;
     private boolean mCanInteract;
     private NotificationStackScrollLayout mHostLayout;
@@ -238,6 +239,9 @@ public class NotificationShelf extends ActivatableNotificationView {
         if (mShowNotificationShelf && lastView != null) {
             ExpandableViewState lastViewState = lastView.getViewState();
             viewState.copyFrom(lastViewState);
+            // Penguin: the last card may be scaled down in the card stack.
+            viewState.setScaleX(1f);
+            viewState.setScaleY(1f);
 
             viewState.height = getIntrinsicHeight();
             viewState.setZTranslation(ambientState.getBaseZHeight());
@@ -280,6 +284,10 @@ public class NotificationShelf extends ActivatableNotificationView {
                     || (mAmbientState.isOnKeyguard() && mDisableNotificationShelfOnKeyguard)
                     // The lock screen stack expanded in place scrolls instead.
                     || LockscreenStack.isExpanded();
+            // Penguin: in the shade, the notifications that do not fit stack up as cards
+            // instead of turning into icons.
+            mCardStack = algorithmState.cardStack;
+            if (mCardStack) viewState.hidden = true;
             publishPillKeys(algorithmState, viewState.hidden);
             if (mAmbientState.isOnKeyguard() && NowBarStack.getFoldsPill()) {
                 viewState.hidden = true;
@@ -300,6 +308,7 @@ public class NotificationShelf extends ActivatableNotificationView {
                 }
             }
         } else {
+            mCardStack = false;
             viewState.hidden = true;
             viewState.location = ExpandableViewState.LOCATION_GONE;
             viewState.hasItemsInStableShelf = false;
@@ -592,7 +601,11 @@ public class NotificationShelf extends ActivatableNotificationView {
                     expandingAnimated, isLastChild, shelfClipStart);
 
             // TODO(b/172289889) scale mPaddingBetweenElements with expansion amount
-            if (aboveShelf) {
+            if (mCardStack || ViewState.getFinalTranslationZ(child) < baseZHeight) {
+                // Penguin: stacked cards are not cut off at the shelf: they are scaled down, so
+                // their laid out height overstates where they end.
+                notificationClipEnd = Float.MAX_VALUE;
+            } else if (aboveShelf) {
                 notificationClipEnd = shelfStart + getIntrinsicHeight();
             } else {
                 notificationClipEnd = shelfStart - mPaddingBetweenElements;
@@ -938,8 +951,10 @@ public class NotificationShelf extends ActivatableNotificationView {
         float fullTransitionAmount = 0.0f;
         float iconTransitionAmount = 0.0f;
 
-        // Don't animate shelf icons during shade expansion.
-        if (mAmbientState.isExpansionChanging() && !mAmbientState.isOnKeyguard()) {
+        if (mCardStack) {
+            // Penguin: the stacked cards stay whole, so none of them turns into an icon.
+        } else if (mAmbientState.isExpansionChanging() && !mAmbientState.isOnKeyguard()) {
+            // Don't animate shelf icons during shade expansion.
             // TODO(b/172289889) handle icon placement for notification that is clipped by the shelf
             if (mIndexOfFirstViewInShelf != -1 && i >= mIndexOfFirstViewInShelf) {
                 fullTransitionAmount = 1f;

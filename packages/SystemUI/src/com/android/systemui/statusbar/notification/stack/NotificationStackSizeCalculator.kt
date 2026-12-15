@@ -21,6 +21,7 @@ import android.util.Log
 import android.view.View.GONE
 import androidx.annotation.VisibleForTesting
 import com.android.systemui.dagger.SysUISingleton
+import com.android.systemui.penguin.CardDeck
 import com.android.systemui.penguin.LockscreenStack
 import com.android.systemui.qs.shared.style.LiquidGlass
 import com.android.systemui.dagger.qualifiers.Application
@@ -107,8 +108,9 @@ constructor(
         }
     }
 
+    // The card deck folds the first cards whatever their bucket; the rest go to the pill.
     private fun allowedByPolicy(stackHeight: StackHeight): Boolean =
-        if (stackHeight.shouldForceIntoShelf) {
+        if (stackHeight.shouldForceIntoShelf && !CardDeck.enabled) {
             log { "\tallowedByPolicy = false" }
             false
         } else {
@@ -270,6 +272,8 @@ constructor(
             val increaseMaxForMedia = maxNotificationsExcludesMedia && isMediaShowingInStack
             val lockscreenMax = maxKeyguardNotifications.safeIncrementIf(increaseMaxForMedia)
             maxNotifications = min(lockscreenMax, maxNotifications)
+            // The deck shows the first cards; the rest go to the pill.
+            if (CardDeck.enabled) maxNotifications = min(CardDeck.CARDS, maxNotifications)
         }
 
         // Could be < 0 if the space available is less than the shelf size. Returns 0 in this case.
@@ -515,6 +519,19 @@ constructor(
                 height
             }
         sizeWhenSavingSpace += gapAndDividerHeight
+
+        // Folded into the deck, a back card only needs its peek below the card in front.
+        if (
+            onLockscreen &&
+                CardDeck.enabled &&
+                view is ExpandableNotificationRow &&
+                visibleIndex in 1 until CardDeck.CARDS
+        ) {
+            val peek =
+                CardDeck.lockscreenPeek(resources, visibleIndex) -
+                    CardDeck.lockscreenPeek(resources, visibleIndex - 1)
+            return SpaceNeeded(peek, peek)
+        }
 
         return SpaceNeeded(size, sizeWhenSavingSpace)
     }

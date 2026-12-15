@@ -20,6 +20,7 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.content.Context;
 import android.content.res.Resources;
+import android.util.ArraySet;
 import android.util.MathUtils;
 import android.view.View;
 import android.view.ViewGroup;
@@ -28,6 +29,8 @@ import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.policy.SystemBarUtils;
 import com.android.keyguard.BouncerPanelExpansionCalculator;
 import com.android.systemui.animation.ShadeInterpolation;
+import com.android.systemui.penguin.CardDeck;
+import com.android.systemui.penguin.LockscreenStack;
 import com.android.systemui.qs.shared.style.LiquidGlass;
 import com.android.systemui.res.R;
 import com.android.systemui.scene.shared.flag.SceneContainerFlag;
@@ -89,6 +92,20 @@ public class StackScrollAlgorithm {
     private int mHeadsUpCyclingPadding;
     // mFullQsHeadsUpTop is only valid when SceneContainerFlag is on.
     private float mFullQsHeadsUpTop = -1;
+    // Penguin: card stack, see CardDeck.
+    private static final float STACK_Z_STEP = 1f;
+    private float mStackTranslationDamping;
+    private float mStackScaleDamping;
+    private float mStackFadeOut;
+    private float mStackLargeHeight;
+    private float mStackLargeLimitHeight;
+    private final ArrayList<ExpandableNotificationRow> mDeckRows = new ArrayList<>();
+    private final ArrayList<SectionHeaderView> mStackHeaders = new ArrayList<>();
+    private final ArrayList<Float> mStackHeaderCovers = new ArrayList<>();
+    private final ArraySet<ExpandableNotificationRow> mStackedRows = new ArraySet<>();
+    private final ArraySet<ExpandableNotificationRow> mStackedNow = new ArraySet<>();
+    private final ArraySet<ExpandableNotificationRow> mFadedRows = new ArraySet<>();
+    private final ArraySet<ExpandableNotificationRow> mFadedNow = new ArraySet<>();
 
     public StackScrollAlgorithm(
             Context context,
@@ -136,6 +153,11 @@ public class StackScrollAlgorithm {
         mQuickQsOffsetHeight = SystemBarUtils.getQuickQsOffsetHeight(context);
         mSmallCornerRadius = res.getDimension(R.dimen.notification_corner_radius_small);
         mLargeCornerRadius = res.getDimension(R.dimen.notification_corner_radius);
+        mStackTranslationDamping = CardDeck.translationDamping(res);
+        mStackScaleDamping = CardDeck.scaleDamping(res);
+        mStackFadeOut = CardDeck.fadeOut(res);
+        mStackLargeHeight = CardDeck.largeHeight(res);
+        mStackLargeLimitHeight = CardDeck.largeLimitHeight(res);
         mHeadsUpAnimator.updateResources(context);
     }
 
@@ -160,7 +182,249 @@ public class StackScrollAlgorithm {
         updateSpeedBumpState(algorithmState, speedBumpIndex);
         updateShelfState(algorithmState, ambientState);
         updateAlphaState(algorithmState, ambientState);
+        updateCardStack(algorithmState, ambientState);
         getNotificationChildrenStates(algorithmState);
+    }
+
+    /**
+     * Penguin: stacks the cards up as on ColorOS. In the shade, a card nearing the bottom slows
+     * down, shrinks and slides under the card in front of it, so the cards that do not fit pile up
+     * there with only their lower edges showing, and come back out as the list scrolls. On the lock
+     * screen the cards fold into a deck under the first one. A card behind is drawn cut along the
+     * outline of the cards in front of it, see NotificationStackScrollLayout.
+     */
+    private void updateCardStack(StackScrollAlgorithmState algorithmState,
+            AmbientState ambientState) {
+        mStackedNow.clear();
+        mFadedNow.clear();
+        final float fold = lockscreenDeckFold(algorithmState, ambientState);
+        if (fold > 0f) {
+            foldLockscreenDeck(ambientState, fold);
+        } else if (algorithmState.cardStack && !Float.isNaN(algorithmState.stackBottom)) {
+            stackShade(algorithmState, ambientState);
+        }
+        // The cards that left the stack get their size and content back. One that is no longer
+        // laid out keeps them while it animates out, then gets them back at once, or its view
+        // state would copy the small size back when it is shown again.
+        for (int i = mStackedRows.size() - 1; i >= 0; i--) {
+            final ExpandableNotificationRow row = mStackedRows.valueAt(i);
+            if (mStackedNow.contains(row)) continue;
+            if (algorithmState.visibleChildren.contains(row)) {
+                row.getViewState().setScaleX(1f);
+                row.getViewState().setScaleY(1f);
+                // Each pass starts from the view as drawn, so until it has grown back the next
+                // pass would take its smaller size up again: keep giving it its full size.
+                if (row.getScaleX() != 1f || row.getScaleY() != 1f) mStackedNow.add(row);
+            } else if (row.getParent() != null) {
+                mStackedNow.add(row);
+            } else {
+                row.setScaleX(1f);
+                row.setScaleY(1f);
+            }
+        }
+        for (int i = mFadedRows.size() - 1; i >= 0; i--) {
+            final ExpandableNotificationRow row = mFadedRows.valueAt(i);
+            if (mFadedNow.contains(row)) continue;
+            if (!algorithmState.visibleChildren.contains(row) && row.getParent() != null) {
+                mFadedNow.add(row);
+            } else {
+                row.setContentAlpha(1f);
+            }
+        }
+        mStackedRows.clear();
+        mStackedRows.addAll(mStackedNow);
+        mFadedRows.clear();
+        mFadedRows.addAll(mFadedNow);
+    }
+
+    private static boolean canStack(ExpandableNotificationRow row, AmbientState ambientState) {
+        return !row.isPinned() && !row.isHeadsUpAnimatingAway() && !row.isExpandAnimationRunning()
+                && !row.hasExpandingChild() && !row.areGutsExposed()
+                && !(row.isSummaryWithChildren() && row.isGroupExpanded())
+                && row != ambientState.getTrackedHeadsUpRow();
+    }
+
+    /** Scales the card about the middle of its top edge, so it shrinks towards where it sits. */
+    private void scaleCard(ExpandableNotificationRow row, float scale) {
+        final ExpandableViewState state = row.getViewState();
+        state.setScaleX(scale);
+        state.setScaleY(scale);
+        row.setPivotX(row.getWidth() / 2f);
+        row.setPivotY(0f);
+        mStackedNow.add(row);
+    }
+
+    private void stackShade(StackScrollAlgorithmState algorithmState, AmbientState ambientState) {
+        final float bottom = algorithmState.stackBottom;
+        final float baseZ = ambientState.getBaseZHeight();
+        final List<ExpandableView> children = algorithmState.visibleChildren;
+        mStackHeaders.clear();
+        mStackHeaderCovers.clear();
+        // Where the card above ends, as laid out: the card under it fades out as it reaches the
+        // bottom.
+        float previousBottom = Float.NEGATIVE_INFINITY;
+        int depth = 0;
+        int last = -1;
+        for (int i = 0; i < children.size(); i++) {
+            if (children.get(i) instanceof ExpandableNotificationRow
+                    && !children.get(i).getViewState().gone) {
+                last = i;
+            }
+        }
+        for (int i = 0; i < children.size(); i++) {
+            final ExpandableView view = children.get(i);
+            final ExpandableViewState state = view.getViewState();
+            if (state.gone) continue;
+            if (view instanceof SectionHeaderView header) {
+                mStackHeaders.add(header);
+                mStackHeaderCovers.add(previousBottom);
+                continue;
+            }
+            if (!(view instanceof ExpandableNotificationRow row) || state.height <= 0) continue;
+            final float y = state.getYTranslation();
+            final int height = state.height;
+            if (!canStack(row, ambientState)) {
+                previousBottom = y + height;
+                continue;
+            }
+            // Tall cards stack as if they had a limited height.
+            final float stackHeight = height > mStackLargeHeight
+                    ? Math.min(height, mStackLargeLimitHeight) : height;
+            // Only the last card starts slowing down and shrinking before it reaches the bottom;
+            // the others stop there, as on ColorOS.
+            final boolean early = i == last && height <= mStackLargeHeight;
+            final float slowFrom = bottom - stackHeight
+                    - (early ? mStackTranslationDamping : 0f);
+            final float shrinkFrom = bottom - stackHeight - (early ? mStackScaleDamping : 0f);
+            if (y <= slowFrom && y <= shrinkFrom) {
+                previousBottom = y + height;
+                continue;
+            }
+            // Past slowFrom the card moves slower than the list, and stops with its bottom at the
+            // bottom of the stack once the list has moved it all the way past it.
+            final float slowSpan = bottom - slowFrom;
+            final float top = y <= slowFrom ? y : MathUtils.lerp(slowFrom, bottom - stackHeight,
+                    MathUtils.saturate((y - slowFrom) / slowSpan));
+            final float shrink = y <= shrinkFrom ? 0f : MathUtils.saturate(
+                    (y - shrinkFrom) / ((mStackScaleDamping + stackHeight) * 1.5f));
+            final float scale = MathUtils.lerp(1f, CardDeck.MIN_SCALE, shrink);
+            final float alpha = previousBottom == Float.NEGATIVE_INFINITY ? 1f
+                    : MathUtils.saturate((bottom - previousBottom) / mStackFadeOut);
+            // Scaled from its top edge, placed where the card scaled about its middle would be.
+            state.setYTranslation(top + height * (1f - scale) / 2f,
+                    "StackScrollAlgorithm.cardStack");
+            state.inShelf = false;
+            state.setZTranslation(baseZ - ++depth * STACK_Z_STEP);
+            state.setAlpha(state.getAlpha() * alpha, "StackScrollAlgorithm.cardStack");
+            state.hidden = alpha <= 0f;
+            scaleCard(row, scale);
+            previousBottom = top + height;
+        }
+        // A section header moves up with the card under it and fades as the card above it slides
+        // over it.
+        for (int k = 0; k < mStackHeaders.size(); k++) {
+            final SectionHeaderView header = mStackHeaders.get(k);
+            final ExpandableViewState state = header.getViewState();
+            final int index = children.indexOf(header);
+            ExpandableViewState next = null;
+            for (int i = index + 1; i < children.size() && next == null; i++) {
+                if (children.get(i) instanceof ExpandableNotificationRow row
+                        && !row.getViewState().gone) {
+                    next = row.getViewState();
+                }
+            }
+            final float span = (state.height + mPaddingBetweenElements) * 0.8f;
+            if (next != null) {
+                state.setYTranslation(Math.min(state.getYTranslation(),
+                        next.getYTranslation() - span), "StackScrollAlgorithm.cardStack");
+            }
+            final float above = mStackHeaderCovers.get(k);
+            if (above != Float.NEGATIVE_INFINITY && span > 0f) {
+                final float alpha = MathUtils.saturate(
+                        1f - (above + mPaddingBetweenElements - state.getYTranslation()) / span);
+                state.setAlpha(state.getAlpha() * alpha, "StackScrollAlgorithm.cardStack");
+                state.hidden = state.hidden || alpha <= 0f;
+            }
+        }
+    }
+
+    /**
+     * On the lock screen, collects the cards shown above the pill into {@link #mDeckRows} and
+     * returns how far they fold into a deck: 1 at rest, less as the shade is pulled down or the
+     * screen dozes, 0 when they stay a list.
+     */
+    private float lockscreenDeckFold(StackScrollAlgorithmState algorithmState,
+            AmbientState ambientState) {
+        mDeckRows.clear();
+        // Expanded in place the stack is a list; as it folds back its fold animation hands over
+        // to this deck, which has the same shape.
+        if (!CardDeck.getEnabled() || !ambientState.isOnKeyguard()
+                || LockscreenStack.isExpanded()
+                || ambientState.isPulsing() || ambientState.isPulseExpanding()) {
+            return 0f;
+        }
+        final float fold = (1f - MathUtils.saturate(ambientState.getFractionToShade()))
+                * (1f - MathUtils.saturate(ambientState.getDozeAmount()));
+        if (fold <= 0f) return 0f;
+        for (ExpandableView view : algorithmState.visibleChildren) {
+            if (!(view instanceof ExpandableNotificationRow row)) continue;
+            final ExpandableViewState state = row.getViewState();
+            if (state.gone || state.hidden || state.inShelf || state.height <= 0) continue;
+            if (!canStack(row, ambientState) || row.isHeadsUpState() || row.showingPulsing()) {
+                mDeckRows.clear();
+                return 0f;
+            }
+            mDeckRows.add(row);
+        }
+        if (mDeckRows.size() < 2) {
+            mDeckRows.clear();
+            return 0f;
+        }
+        return fold;
+    }
+
+    /**
+     * Folds the lock screen cards under the first one, each card behind smaller and showing a
+     * little lower than the one in front of it, as the stack's fold animation leaves them, and
+     * moves the pill up under the deck.
+     */
+    private void foldLockscreenDeck(AmbientState ambientState, float fold) {
+        final Resources res = mHostView.getResources();
+        final ExpandableViewState frontState = mDeckRows.get(0).getViewState();
+        final float frontBottom = frontState.getYTranslation() + frontState.height;
+        final float baseZ = ambientState.getBaseZHeight();
+        float deckBottom = frontBottom;
+        float listBottom = frontBottom;
+        for (int index = 1; index < mDeckRows.size(); index++) {
+            final ExpandableNotificationRow row = mDeckRows.get(index);
+            final ExpandableViewState state = row.getViewState();
+            listBottom = Math.max(listBottom, state.getYTranslation() + state.height);
+            final int behind = Math.min(index, CardDeck.CARDS - 1);
+            final boolean inDeck = index < CardDeck.CARDS;
+            final float scale = inDeck ? CardDeck.lockscreenScale(behind) : CardDeck.MIN_SCALE;
+            final float bottom = frontBottom + CardDeck.lockscreenPeek(res, behind);
+            state.setYTranslation(MathUtils.lerp(state.getYTranslation(),
+                    bottom - state.height * scale, fold), "StackScrollAlgorithm.lockscreenDeck");
+            state.location = ExpandableViewState.LOCATION_BOTTOM_STACK_PEEKING;
+            state.setZTranslation(MathUtils.lerp(state.getZTranslation(),
+                    baseZ - index * STACK_Z_STEP, fold));
+            if (!inDeck) {
+                state.setAlpha(state.getAlpha() * (1f - fold),
+                        "StackScrollAlgorithm.lockscreenDeck");
+                state.hidden = fold >= 1f;
+            }
+            scaleCard(row, MathUtils.lerp(1f, scale, fold));
+            // Only the edge of a card behind shows; its content would be cut through.
+            row.setContentAlpha(1f - fold);
+            mFadedNow.add(row);
+            if (inDeck) deckBottom = bottom;
+        }
+        if (ambientState.getShelf() == null) return;
+        final ExpandableViewState shelfState = ambientState.getShelf().getViewState();
+        final float shelfY = shelfState.getYTranslation();
+        final float gap = Math.max(shelfY - listBottom, mPaddingBetweenElements);
+        shelfState.setYTranslation(MathUtils.lerp(shelfY, deckBottom + gap, fold),
+                "StackScrollAlgorithm.lockscreenDeck");
     }
 
     private static boolean isEmptyShadeView(ExpandableView v) {
@@ -492,6 +756,12 @@ public class StackScrollAlgorithm {
      */
     private void initAlgorithmState(StackScrollAlgorithmState state, AmbientState ambientState) {
         state.scrollY = ambientState.getScrollY();
+        // The lock screen stack expanded in place scrolls like the shade, so its cards pile up
+        // at the bottom the same way.
+        state.cardStack = CardDeck.getEnabled()
+                && (!ambientState.isOnKeyguard() || LockscreenStack.isExpanded())
+                && ambientState.getShelf() != null;
+        state.stackBottom = Float.NaN;
         state.mCurrentYPosition = -state.scrollY;
         state.mCurrentExpandedYPosition = -state.scrollY;
 
@@ -749,7 +1019,14 @@ public class StackScrollAlgorithm {
                 viewState.setYTranslation((fullHeight - getMaxAllowedChildHeight(view)) / 2f,
                         "StackScrollAlgorithm.updateChild.emptyShade");
             } else if (view != ambientState.getTrackedHeadsUpRow()) {
-                if (ambientState.isExpansionChanging()) {
+                if (algorithmState.cardStack) {
+                    // Penguin: the cards that do not fit stack up at the bottom instead.
+                    viewState.inShelf = false;
+                    // As quick settings open over the single shade, the bottom of the stack goes
+                    // down off the screen with the cards instead of holding them at its bottom.
+                    algorithmState.stackBottom = stackTop + stackBottom(ambientState)
+                            + ambientState.getQsExpansionFraction() * mHostView.getHeight();
+                } else if (ambientState.isExpansionChanging()) {
                     // We later update shelf state, then hide views below the shelf.
                     viewState.hidden = false;
                     viewState.inShelf = algorithmState.firstViewInShelf != null
@@ -763,14 +1040,7 @@ public class StackScrollAlgorithm {
                     // Note: Bypass pulse looks different, but when it is not expanding, we need
                     //  to use the innerHeight which doesn't update continuously, otherwise we show
                     //  more notifications than we should during this special transitional states.
-                    boolean bypassPulseNotExpanding = ambientState.isBypassEnabled()
-                            && ambientState.isOnKeyguard() && !ambientState.isPulseExpanding();
-                    final float stackBottom = !ambientState.isShadeExpanded()
-                            || ambientState.getDozeAmount() == 1f
-                            || bypassPulseNotExpanding
-                            ? ambientState.getInnerHeight()
-                            : ambientState.getInterpolatedStackHeight();
-                    final float shelfStart = stackBottom
+                    final float shelfStart = stackBottom(ambientState)
                             - ambientState.getShelf().getIntrinsicHeight()
                             - mPaddingBetweenElements;
                     updateViewWithShelf(view, viewState, shelfStart);
@@ -792,6 +1062,16 @@ public class StackScrollAlgorithm {
         setLocation(view.getViewState(), algorithmState.mCurrentYPosition, i);
         viewState.setYTranslation(viewState.getYTranslation() + stackTop,
                 "StackScrollAlgorithm.updateChild.stackTop");
+    }
+
+    private static float stackBottom(AmbientState ambientState) {
+        boolean bypassPulseNotExpanding = ambientState.isBypassEnabled()
+                && ambientState.isOnKeyguard() && !ambientState.isPulseExpanding();
+        return !ambientState.isShadeExpanded()
+                || ambientState.getDozeAmount() == 1f
+                || bypassPulseNotExpanding
+                ? ambientState.getInnerHeight()
+                : ambientState.getInterpolatedStackHeight();
     }
 
     @VisibleForTesting
@@ -1435,6 +1715,15 @@ public class StackScrollAlgorithm {
          * First view in shelf.
          */
         public ExpandableView firstViewInShelf;
+
+        /**
+         * Penguin: whether the notifications that do not fit stack up as cards at
+         * {@link #stackBottom} instead of going into the shelf.
+         */
+        public boolean cardStack;
+
+        /** Penguin: the bottom of the stack, where the cards that do not fit pile up. */
+        public float stackBottom;
 
         /**
          * The children from the host view which are not gone.

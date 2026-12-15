@@ -59,6 +59,7 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.lifecycle.rememberViewModel
 import com.android.systemui.notifications.ui.composable.ScrollingNotificationPanel
 import com.android.systemui.penguin.LockscreenStack
+import com.android.systemui.penguin.rememberCardDeckEndRoom
 import com.android.systemui.res.R
 import com.android.systemui.scene.session.shared.SessionStorage
 import com.android.systemui.scene.session.ui.composable.SaveableSession
@@ -344,6 +345,9 @@ constructor(
                 // The space above the list scrolls with it, so the list can be dragged wherever
                 // its cards are, also once they have scrolled up over the clock.
                 aboveNotifications = { Spacer(Modifier.height(restingTop)) },
+                // Room past the last card, so it can be scrolled clear of the cards stacked at the
+                // bottom, as the footer gives it in the shade.
+                belowNotifications = { Spacer(Modifier.height(rememberCardDeckEndRoom())) },
                 onEmptySpaceClick = LockscreenStack::requestCollapse,
                 modifier =
                     Modifier.align(Alignment.BottomStart)
