@@ -10,11 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.concurrent.CopyOnWriteArrayList
 
-/**
- * Whether a shade shows as a large-screen corner panel, which blurs only the screen corner behind
- * it, fading out, instead of the whole shade window.
- */
-object CornerGlass {
+/** A shade glass that blurs what lies behind it itself, in place of the shade window's blur. */
+open class OwnBackdropGlass {
     var active: Boolean by mutableStateOf(false)
         private set
 
@@ -26,7 +23,7 @@ object CornerGlass {
 
     private var holders = 0
 
-    /** Marks a shade drawing the corner glass, until [release]; both shades may during a switch. */
+    /** Marks a shade drawing this glass, until [release]; both shades may during a switch. */
     fun acquire() {
         holders++
         update()
@@ -44,3 +41,15 @@ object CornerGlass {
         listeners.forEach { it.run() }
     }
 }
+
+/**
+ * Whether a shade shows as a large-screen corner panel, which blurs only the screen corner behind
+ * it, fading out, instead of the whole shade window.
+ */
+object CornerGlass : OwnBackdropGlass()
+
+/**
+ * Whether the COS shade glass covers the screen. It fades out late as the shade closes, so a window
+ * blur under it would show through in the window's own Liquid Glass tone and pop off at the end.
+ */
+object CosShadeBackdrop : OwnBackdropGlass()

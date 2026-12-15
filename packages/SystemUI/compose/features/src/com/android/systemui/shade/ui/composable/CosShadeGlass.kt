@@ -79,6 +79,12 @@ fun CosShadeGlass(state: SceneTransitionLayoutState, launchingActivity: StateFlo
         )
         return
     }
+    // This glass blurs the screen in place of the shade window, whose own blur would show through
+    // it as the glass fades out.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        com.android.systemui.penguin.CosShadeBackdrop.acquire()
+        onDispose { com.android.systemui.penguin.CosShadeBackdrop.release() }
+    }
     CompositionLocalProvider(LocalGlassBlurAlpha provides visibility) {
         Spacer(
             Modifier.fillMaxSize()

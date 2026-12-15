@@ -46,6 +46,7 @@ import com.android.systemui.display.data.repository.FocusedDisplayRepository
 import com.android.systemui.dump.DumpManager
 import com.android.systemui.keyguard.domain.interactor.KeyguardInteractor
 import com.android.systemui.penguin.CornerGlass
+import com.android.systemui.penguin.CosShadeBackdrop
 import com.android.systemui.plugins.statusbar.StatusBarStateController
 import com.android.systemui.scene.shared.flag.DepthControllerCleanupFlag
 import com.android.systemui.shade.ShadeExpansionChangeEvent
@@ -306,16 +307,20 @@ constructor(
                 0f
             }
         // The large-screen corner panel blurs only the corner behind it, not the whole window.
-        var shadeRadius =
+        var zoomRadius =
             if (CornerGlass.active) wakeAndUnlockBlurRadius
             else max(combinedBlur, wakeAndUnlockBlurRadius)
+        // The COS shade glass blurs the whole screen itself; the background still zooms out.
+        var shadeRadius = if (CosShadeBackdrop.active) wakeAndUnlockBlurRadius else zoomRadius
 
         if (areBlursDisabledForAppLaunch || blursDisabledForUnlock) {
             shadeRadius = 0f
+            zoomRadius = 0f
         }
 
         // Brightness slider removes blur
         shadeRadius *= (1 - brightnessMirrorSpring.ratio)
+        zoomRadius *= (1 - brightnessMirrorSpring.ratio)
 
         var blur = quantizeShadeBlurRadius(shadeRadius)
 
@@ -325,8 +330,8 @@ constructor(
                 // When the shade is in another display, we don't want to zoom out the background.
                 // Only the default display is supported right now.
                 !isShadeOnDefaultDisplay -> 0f
-                shadeRadius != wakeAndUnlockBlurRadius ->
-                    blurRadiusToZoomOut(blurRadius = shadeRadius)
+                zoomRadius != wakeAndUnlockBlurRadius ->
+                    blurRadiusToZoomOut(blurRadius = zoomRadius)
                 else -> 0f
             }
         // Make blur be 0 if it is necessary to stop blur effect.
@@ -526,6 +531,7 @@ constructor(
         }
         statusBarStateController.addCallback(statusBarStateCallback)
         CornerGlass.addListener { scheduleUpdate() }
+        CosShadeBackdrop.addListener { scheduleUpdate() }
         notificationShadeWindowController.setScrimsVisibilityListener {
             // Stop blur effect when scrims is opaque to avoid unnecessary GPU composition.
             visibility ->
