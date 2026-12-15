@@ -5,12 +5,24 @@
 
 package com.android.systemui.penguin
 
+import android.graphics.drawable.Icon
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** The lock screen stack's alpha while folding into the now bar. */
 object NowBarStack {
     val alpha = MutableStateFlow(1f)
+
+    data class AmbientPulse(
+        val id: Long,
+        val icon: Icon?,
+        val sender: String?,
+        val text: String? = null,
+    )
+
+    internal val activeAmbientPulse = MutableStateFlow<AmbientPulse?>(null)
+    val ambientPulse = activeAmbientPulse.asStateFlow()
 
     /** Keys of the notifications in the lock screen pill, in stack order. */
     val pillKeys = MutableStateFlow<List<String>>(emptyList())

@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -194,9 +196,18 @@ class LockscreenContent(
         val covered = { overlaid { true } }
         val shaded = { overlaid { it != Overlays.Bouncer } }
         val glass = liquidGlassEnabled()
+        // The shade glass blurs only what is behind the window, so with it the lock screen fades
+        // out early in the pull instead of showing sharp through Quick Settings.
+        val shadeFades = glass ||
+            com.android.systemui.penguin.rememberCosFeature(
+                com.android.systemui.penguin.CosFeature.ShadeLook
+            )
+        val shadeCover = { (shaded() / SHADE_COVER_LEAD).coerceIn(0f, 1f) }
         // Only the fingerprint icon stays on the dozing screen when AOD itself is off.
         val udfpsIconOnly = dozeParameters?.udfpsIconOnly?.collectAsStateWithLifecycle()
-        val aodContent = { if (udfpsIconOnly?.value == true) 0f else 1f }
+        val ambientPulse by NowBarStack.ambientPulse.collectAsState()
+        val nowBarPulse = ambientPulse.takeIf { player != null }
+        val aodContent = { if (udfpsIconOnly?.value == true || nowBarPulse != null) 0f else 1f }
         val fluidClock = clockFace?.isEnabled == true
         val cosUnlock = clockFace?.cosUnlock == true
         val screenCorner = LocalScreenCornerRadius.current
@@ -283,9 +294,11 @@ class LockscreenContent(
                         .sysuiResTag("keyguard_root_view")
                         .graphicsLayer {
                             alpha =
-                                min(viewModel.alpha, contentAlphaAnimatable.value) *
-                                    (if (glass) 1f - shaded() else 1f)
+                                if (nowBarPulse != null) 0f
+                                else min(viewModel.alpha, contentAlphaAnimatable.value) *
+                                    (if (shadeFades) 1f - shadeCover() else 1f)
                         }
+                        .thenIf(nowBarPulse != null) { Modifier.clearAndSetSemantics {} }
                         .motionTestValues {
                             LockscreenElementKeys.Root.currentAlpha()?.let { alpha ->
                                 alpha exportAs LockscreenContentMotionTestKeys.Alpha
@@ -300,9 +313,17 @@ class LockscreenContent(
                     Modifier.graphicsLayer {
                         alpha =
                             min(viewModel.alpha, contentAlphaAnimatable.value) *
-                                (if (glass) 1f - shaded() else 1f) *
+                                (if (shadeFades) 1f - shadeCover() else 1f) *
                                 aodContent()
                     }
+                )
+            }
+            if (nowBarPulse != null) {
+                player?.AmbientNotificationPulse(
+                    nowBarPulse,
+                    Modifier.fillMaxSize().graphicsLayer {
+                        alpha = min(viewModel.alpha, contentAlphaAnimatable.value) * (1f - covered())
+                    },
                 )
             }
         }
@@ -372,6 +393,8 @@ private class KeyguardTransitionAnimationCallbackImpl(
         }
     }
 }
+
+private const val SHADE_COVER_LEAD = 0.35f
 
 private fun Modifier.glassUnlockSheet(progress: () -> Float, corner: Dp): Modifier =
     graphicsLayer {

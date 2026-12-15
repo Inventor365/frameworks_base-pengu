@@ -24,11 +24,13 @@ import com.android.systemui.assist.assistManager
 import com.android.systemui.biometrics.authController
 import com.android.systemui.deviceentry.domain.interactor.deviceEntryFingerprintAuthInteractor
 import com.android.systemui.doze.dozeLog
+import com.android.systemui.edgelighting.EdgeLightingController
 import com.android.systemui.keyguard.domain.interactor.aodDimInteractor
 import com.android.systemui.keyguard.domain.interactor.dozeInteractor
 import com.android.systemui.keyguard.wakefulnessLifecycle
 import com.android.systemui.kosmos.Kosmos
 import com.android.systemui.kosmos.applicationCoroutineScope
+import com.android.systemui.penguin.NowBarAmbientPulseController
 import com.android.systemui.plugins.statusbar.statusBarStateController
 import com.android.systemui.shade.domain.interactor.shadeLockscreenInteractor
 import com.android.systemui.statusbar.notification.headsup.mockHeadsUpManager
@@ -37,6 +39,7 @@ import com.android.systemui.statusbar.policy.batteryController
 import com.android.systemui.statusbar.policy.deviceProvisionedController
 import com.android.systemui.statusbar.pulseExpansionHandler
 import com.android.systemui.user.domain.interactor.selectedUserInteractor
+import org.mockito.kotlin.mock
 
 val Kosmos.dozeServiceHost: DozeServiceHost by
     Kosmos.Fixture {
@@ -65,5 +68,7 @@ val Kosmos.dozeServiceHost: DozeServiceHost by
             ambientDisplayConfiguration,
             aodDimInteractor,
             selectedUserInteractor,
+            mock<EdgeLightingController>(),
+            mock<NowBarAmbientPulseController>(),
         )
     }

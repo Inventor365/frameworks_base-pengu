@@ -531,8 +531,9 @@ constructor(
             stackAppearanceInteractor.alphaForBrightnessMirror.dumpValue("maxAlpha"),
             NowBarStack.alpha,
             LockscreenStack.alpha,
-        ) { mirror, nowBar, stack ->
-            mirror * nowBar * stack
+            NowBarStack.ambientPulse,
+        ) { mirror, nowBar, stack, pulse ->
+            if (pulse != null) 0f else mirror * nowBar * stack
         }
 
     /** Scroll state of the notification shade. */

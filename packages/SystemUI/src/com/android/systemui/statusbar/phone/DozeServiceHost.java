@@ -50,6 +50,7 @@ import com.android.systemui.doze.DozeReceiver;
 import com.android.systemui.keyguard.WakefulnessLifecycle;
 import com.android.systemui.keyguard.domain.interactor.AodDimInteractor;
 import com.android.systemui.keyguard.domain.interactor.DozeInteractor;
+import com.android.systemui.penguin.NowBarAmbientPulseController;
 import com.android.systemui.scene.shared.flag.SceneContainerFlag;
 import com.android.systemui.shade.NotificationShadeWindowViewController;
 import com.android.systemui.shade.domain.interactor.ShadeLockscreenInteractor;
@@ -124,6 +125,7 @@ public final class DozeServiceHost implements DozeHost {
     private CentralSurfaces mCentralSurfaces;
     private boolean mAlwaysOnSuppressed;
     private boolean mPulsePending;
+    private NotificationEntry mPendingNotificationPulseEntry;
     private final DozeInteractor mDozeInteractor;
     private final DeviceEntryFingerprintAuthInteractor mDeviceEntryFingerprintAuthInteractor;
     private final CoroutineScope mScope;
@@ -133,6 +135,7 @@ public final class DozeServiceHost implements DozeHost {
     private final AodDimInteractor mAodDimInteractor;
     private final SelectedUserInteractor mSelectedUserInteractor;
     private final EdgeLightingController mEdgeLightingController;
+    private final NowBarAmbientPulseController mNowBarAmbientPulse;
 
     @Inject
     public DozeServiceHost(DozeLog dozeLog, PowerManager powerManager,
@@ -156,7 +159,8 @@ public final class DozeServiceHost implements DozeHost {
             AmbientDisplayConfiguration ambientDisplayConfiguration,
             AodDimInteractor aodDimInteractor,
             SelectedUserInteractor selectedUserInteractor,
-            EdgeLightingController edgeLightingController) {
+            EdgeLightingController edgeLightingController,
+            NowBarAmbientPulseController nowBarAmbientPulse) {
         super();
         mDozeLog = dozeLog;
         mPowerManager = powerManager;
@@ -184,6 +188,7 @@ public final class DozeServiceHost implements DozeHost {
         mAodDimInteractor = aodDimInteractor;
         mSelectedUserInteractor = selectedUserInteractor;
         mEdgeLightingController = edgeLightingController;
+        mNowBarAmbientPulse = nowBarAmbientPulse;
     }
 
     // TODO: we should try to not pass status bar in here if we can avoid it.
@@ -250,7 +255,14 @@ public final class DozeServiceHost implements DozeHost {
     }
 
     void fireNotificationPulse(NotificationEntry entry) {
+        Assert.isMainThread();
+        if (!mPulsePending && !mPulsing) {
+            mPendingNotificationPulseEntry = entry;
+        }
         Runnable pulseSuppressedListener = () -> {
+            if (mPendingNotificationPulseEntry == entry) {
+                mPendingNotificationPulseEntry = null;
+            }
             mHeadsUpManager.removeNotification(
                     entry.getKey(),
                     /* releaseImmediately= */ true,
@@ -258,7 +270,6 @@ public final class DozeServiceHost implements DozeHost {
                     "fireNotificationPulse"
             );
         };
-        Assert.isMainThread();
         for (Callback callback : mCallbacks) {
             callback.onNotificationAlerted(pulseSuppressedListener);
         }
@@ -323,6 +334,9 @@ public final class DozeServiceHost implements DozeHost {
         for (Callback callback : mCallbacks) {
             callback.onDozingChanged(dozing);
         }
+        if (!dozing) {
+            mPendingNotificationPulseEntry = null;
+        }
         ScrimUtils.get().onDozingChanged(dozing);
         mDozeInteractor.setIsDozing(dozing);
         mStatusBarStateController.setIsDozing(dozing);
@@ -353,10 +367,18 @@ public final class DozeServiceHost implements DozeHost {
         mDozeScrimController.pulse(new PulseCallback() {
             @Override
             public void onPulseStarted() {
+                boolean nowBarPulse = false;
+                if (reason == DozeLog.PULSE_REASON_NOTIFICATION) {
+                    NotificationEntry notification = mPendingNotificationPulseEntry;
+                    mPendingNotificationPulseEntry = null;
+                    nowBarPulse = notification != null
+                            && mHeadsUpManager.isHeadsUpEntry(notification.getKey())
+                            && mNowBarAmbientPulse.start(notification);
+                }
                 callback.onPulseStarted(); // requestState(DozeMachine.State.DOZE_PULSING)
                 mCentralSurfaces.updateNotificationPanelTouchState();
                 setPulsing(true);
-                if (reason == DozeLog.PULSE_REASON_NOTIFICATION) {
+                if (reason == DozeLog.PULSE_REASON_NOTIFICATION && !nowBarPulse) {
                     mEdgeLightingController.onNotificationPulseStarted(
                             mHeadsUpManager.getTopEntry());
                 }
@@ -365,6 +387,10 @@ public final class DozeServiceHost implements DozeHost {
             @Override
             public void onPulseFinished() {
                 mPulsing = false;
+                if (reason == DozeLog.PULSE_REASON_NOTIFICATION) {
+                    mPendingNotificationPulseEntry = null;
+                    mNowBarAmbientPulse.finish();
+                }
                 mEdgeLightingController.onPulseFinished();
                 callback.onPulseFinished(); // requestState(DozeMachine.State.DOZE_PULSE_DONE)
                 mCentralSurfaces.updateNotificationPanelTouchState();
@@ -463,6 +489,7 @@ public final class DozeServiceHost implements DozeHost {
 
     @Override
     public void stopPulsing() {
+        mPendingNotificationPulseEntry = null;
         setPulsePending(false); // prevent any pending pulses from continuing
         mDozeScrimController.pulseOutNow();
     }
@@ -674,8 +701,12 @@ public final class DozeServiceHost implements DozeHost {
         public void onHeadsUpStateChanged(NotificationEntry entry, boolean isHeadsUp) {
             if (mStatusBarStateController.isDozing() && isHeadsUp) {
                 entry.setPulseSuppressed(false);
+                boolean wasPulsing = isPulsing();
                 fireNotificationPulse(entry);
                 if (isPulsing()) {
+                    if (wasPulsing && mHeadsUpManager.isHeadsUpEntry(entry.getKey())) {
+                        mNowBarAmbientPulse.update(entry);
+                    }
                     mDozeScrimController.cancelPendingPulseTimeout();
                 }
             }
