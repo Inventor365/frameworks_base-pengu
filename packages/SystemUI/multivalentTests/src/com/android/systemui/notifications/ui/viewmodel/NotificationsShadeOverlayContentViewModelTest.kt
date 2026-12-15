@@ -178,11 +178,11 @@ class NotificationsShadeOverlayContentViewModelTest : SysuiTestCase() {
         }
 
     @Test
-    fun showMedia_activeMedia_false() =
+    fun showMedia_activeMedia_true() =
         kosmos.runTest {
             mediaPipelineRepository.addCurrentUserMediaEntry(MediaData(active = true))
 
-            assertThat(underTest.showMedia).isFalse()
+            assertThat(underTest.showMedia).isTrue()
         }
 
     @Test

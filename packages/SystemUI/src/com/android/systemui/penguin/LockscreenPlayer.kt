@@ -48,6 +48,17 @@ interface LockscreenPlayer {
         modifier: Modifier,
     )
 
+    /**
+     * The same player card in the notification shade, without the lock screen's expansion and
+     * folding.
+     */
+    @Composable
+    fun ShadeCard(
+        viewModelFactory: MediaViewModel.Factory,
+        behavior: MediaUiBehavior,
+        modifier: Modifier,
+    )
+
     @Composable
     fun ExpandedArt(
         alpha: () -> Float,
@@ -65,6 +76,8 @@ interface LockscreenPlayer {
     )
 
     @Composable fun NowBar(modifier: Modifier)
+
+    @Composable fun AmbientNotificationPulse(pulse: NowBarStack.AmbientPulse, modifier: Modifier) {}
 
     /** Touch handling over the folded artwork, which is drawn behind the lock screen. */
     @Composable fun ArtGestures()

@@ -100,7 +100,20 @@ constructor(
             mutableStateOf(true)
         }
 
-    val showMedia: Boolean = false
+    val showMedia: Boolean by
+        shadeStatusBarComponentsInteractor.disableFlags
+            .flatMapLatestConflated {
+                if (it.isQuickSettingsEnabled()) {
+                    mediaCarouselInteractor.hasActiveMedia
+                } else {
+                    flowOf(false)
+                }
+            }
+            .hydratedStateOf(
+                initialValue =
+                    shadeStatusBarComponentsInteractor.disableFlags.value
+                        .isQuickSettingsEnabled() && mediaCarouselInteractor.hasActiveMedia.value
+            )
 
     /**
      * Whether the shade container transparency effect should be enabled (`true`), or whether to

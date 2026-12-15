@@ -22,11 +22,9 @@ import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
@@ -62,9 +60,7 @@ import com.android.compose.lifecycle.LaunchedEffectWithLifecycle
 import com.android.compose.modifiers.thenIf
 import com.android.internal.jank.InteractionJankMonitor
 import com.android.systemui.penguin.isPullingOverlay
-import com.android.systemui.clocks.ClockStyle
 import com.android.systemui.dagger.SysUISingleton
-import com.android.systemui.keyguard.ui.composable.elements.LockscreenElements
 import com.android.systemui.lifecycle.rememberViewModel
 import com.android.systemui.media.remedia.ui.compose.Media
 import com.android.systemui.media.remedia.ui.compose.MediaPresentationStyle
@@ -75,24 +71,26 @@ import com.android.systemui.notifications.ui.viewmodel.NotificationsShadeOverlay
 import com.android.systemui.penguin.CosFeature
 import com.android.systemui.penguin.CosShadeSwitch
 import com.android.systemui.penguin.panelSwitchAlpha
+import com.android.systemui.penguin.LockscreenPlayer
+import com.android.systemui.penguin.rememberCardDeckPanelBottom
 import com.android.systemui.penguin.rememberCosFeature
+import com.android.systemui.penguin.rememberShadeMedia
 import com.android.systemui.penguin.slideSwitchAlpha
-import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenElementKeys
 import com.android.systemui.res.R
 import com.android.systemui.scene.session.ui.composable.SaveableSession
 import com.android.systemui.scene.shared.model.Overlays
 import com.android.systemui.scene.ui.composable.LocalSceneContainerPreloadedResources
 import com.android.systemui.scene.ui.composable.Overlay
-import com.android.systemui.shade.ui.composable.ChipHighlightModel
 import com.android.systemui.shade.ui.composable.LocalCosSwitchMotion
 import com.android.systemui.shade.ui.composable.isLandscapeSplitShade
 import com.android.systemui.shade.ui.composable.isTabletPanelSwitch
 import com.android.systemui.shade.ui.composable.OverlayShade
-import com.android.systemui.shade.ui.composable.OverlayShadeHeader
+import com.android.systemui.shade.ui.composable.CosNotificationsHeader
 import com.android.systemui.statusbar.notification.stack.NotificationStackScrollLayout
 import com.android.systemui.statusbar.notification.stack.ui.view.NotificationScrollView
 import com.android.systemui.statusbar.notification.stack.ui.viewmodel.SharedNotificationContainerViewModel.Companion.SIDEWAYS_STACK_WIDTH
 import dagger.Lazy
+import java.util.Optional
 import javax.inject.Inject
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.Flow
@@ -104,10 +102,10 @@ constructor(
     private val actionsViewModelFactory: NotificationsShadeOverlayActionsViewModel.Factory,
     private val contentViewModelFactory: NotificationsShadeOverlayContentViewModel.Factory,
     private val notificationRulesParentViewModelFactory: NotificationRulesParentViewModel.Factory,
-    private val lockscreenElements: LockscreenElements,
     private val shadeSession: SaveableSession,
     private val stackScrollView: Lazy<NotificationScrollView>,
     private val jankMonitor: InteractionJankMonitor,
+    private val lockscreenPlayer: Optional<LockscreenPlayer>,
 ) : Overlay {
     override val key = Overlays.NotificationsShade
 
@@ -162,7 +160,6 @@ constructor(
         }
 
         val isFullWidth = LocalSceneContainerPreloadedResources.current.isFullWidthShade
-        val customClock = secureIntSetting(ClockStyle.CLOCK_STYLE_KEY, 0) != 0
 
         val targetBlurRadiusPx: Float by
             remember(layoutState) {
@@ -197,14 +194,11 @@ constructor(
                         rememberViewModel("NotificationsShadeOverlayHeader") {
                             viewModel.shadeHeaderViewModelFactory.create()
                         }
-                    OverlayShadeHeader(
+                    // Penguin: the date, a large clock and the status icons as on ColorOS, in
+                    // place of the clock and status icon chips.
+                    CosNotificationsHeader(
                         viewModel = headerViewModel,
-                        notificationsHighlight = ChipHighlightModel.Strong,
-                        quickSettingsHighlight = headerViewModel.inactiveChipHighlight,
-                        // The lock screen clock takes its colour from the wallpaper, which only
-                        // reads over the see-through shade; on the solid panel (shade blur off)
-                        // the header shows its own themed clock instead.
-                        showClock = !isFullWidth || customClock || !viewModel.isTransparencyEnabled,
+                        compact = !isFullWidth,
                         modifier = Modifier.element(NotificationsShade.Elements.StatusBar),
                     )
                 }
@@ -227,23 +221,6 @@ constructor(
                         paneTitle = accessibilityTitle
                     }
             ) {
-                if (isFullWidth && !customClock && viewModel.isTransparencyEnabled) {
-                    Box(
-                        Modifier.padding(
-                            start = notificationStackPadding,
-                            end = notificationStackPadding,
-                            bottom = 8.dp,
-                        )
-                    ) {
-                        with(lockscreenElements) {
-                            LockscreenElement(
-                                LockscreenElementKeys.Clock.Small,
-                                Modifier.height(88.dp),
-                            )
-                        }
-                    }
-                }
-
                 val stackScrollView = stackScrollView.get()
                 if (rememberCosFeature(CosFeature.Shade)) {
                     // The cards cascade in and out with the shade, following the finger.
@@ -323,6 +300,8 @@ constructor(
                     onDispose { stackScrollView.bowWithCosSwitch(-1f, false) }
                 }
                 val sideways = isLandscapeSplitShade()
+                // Penguin: the cards that do not fit pile up above the bottom, as on ColorOS.
+                val deckBottom = rememberCardDeckPanelBottom()
                 val screenCentred = Modifier.screenCentredColumn()
                 ScrollingNotificationPanel(
                     tag = "NotifShadeOverlay",
@@ -334,20 +313,31 @@ constructor(
                     shouldPunchHoleBehindScrim = false,
                     isTransparencyEnabled = viewModel.isTransparencyEnabled,
                     stackTopPadding = notificationStackPadding,
-                    stackBottomPadding = { notificationStackPadding },
+                    stackBottomPadding = { notificationStackPadding + deckBottom },
                     aboveNotifications = { modifier ->
-                        if (viewModel.showMedia) {
+                        // Penguin: the media player above the notifications, as on Lunaris.
+                        if (viewModel.showMedia && rememberShadeMedia()) {
                             Element(
                                 key = Media.Elements.MediaCarousel,
                                 modifier = modifier.padding(horizontal = notificationStackPadding),
                             ) {
-                                Media(
-                                    viewModelFactory = viewModel.mediaViewModelFactory,
-                                    presentationStyle = MediaPresentationStyle.Default,
-                                    behavior = viewModel.mediaUiBehavior,
-                                    onDismissed = viewModel::onMediaSwipeToDismiss,
-                                    location = Media.Location.SHADE,
-                                )
+                                // The same card as the lock screen's player, where it is on.
+                                val player = lockscreenPlayer.orElse(null)
+                                if (player?.isEnabled == true) {
+                                    player.ShadeCard(
+                                        viewModelFactory = viewModel.mediaViewModelFactory,
+                                        behavior = viewModel.mediaUiBehavior,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    Media(
+                                        viewModelFactory = viewModel.mediaViewModelFactory,
+                                        presentationStyle = MediaPresentationStyle.Default,
+                                        behavior = viewModel.mediaUiBehavior,
+                                        onDismissed = viewModel::onMediaSwipeToDismiss,
+                                        location = Media.Location.SHADE,
+                                    )
+                                }
                             }
                         }
                     },

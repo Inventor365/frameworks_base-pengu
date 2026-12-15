@@ -26,6 +26,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -41,11 +42,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -70,6 +75,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.DeviceFontFamilyName
@@ -77,6 +84,7 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
@@ -529,6 +537,148 @@ private fun ContentScope.OverlayShadeHeaderContent(
         },
     )
 }
+
+/**
+ * The notification shade's header laid out as on ColorOS: the date, a large clock and the carrier
+ * down the start, the notification settings button at the top end and the status icons at the
+ * bottom end, in place of the clock and status icon chips. Where the shade does not fill the
+ * screen it keeps to one row the height of the status bar, so it stays clear of the panel.
+ */
+@Composable
+fun ContentScope.CosNotificationsHeader(
+    viewModel: ShadeHeaderViewModel,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    GlassShadeColors { CosNotificationsHeaderContent(viewModel, compact, modifier) }
+}
+
+@Composable
+private fun ContentScope.CosNotificationsHeaderContent(
+    viewModel: ShadeHeaderViewModel,
+    compact: Boolean,
+    modifier: Modifier,
+) {
+    val textColor = ShadeHeader.Colors.textColor
+    val horizontalPadding =
+        maxOf(
+            LocalScreenCornerRadius.current / 2f,
+            Shade.Dimensions.HorizontalPadding,
+            OverlayShade.Dimensions.PanelPaddingHorizontal,
+        )
+    val statusBarHeight = viewModel.statusBarHeightPx.toDp(LocalContext.current).dp
+    if (compact) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier =
+                modifier
+                    .sysuiResTag(ShadeHeader.TestTags.Root)
+                    .fillMaxWidth()
+                    .height(statusBarHeight)
+                    .padding(horizontal = horizontalPadding),
+        ) {
+            Clock(viewModel = viewModel, textColor = textColor, onClick = viewModel::onClockClicked)
+            Spacer(Modifier.width(6.dp))
+            VariableDayDate(
+                longerDateText = viewModel.longerDateText,
+                shorterDateText = viewModel.shorterDateText,
+                textColor = textColor,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clickable(onClick = viewModel::onSystemIconChipClicked),
+            ) {
+                StatusIcons(
+                    viewModel = viewModel,
+                    useExpandedFormat = false,
+                    foregroundColor = textColor.toArgb(),
+                    backgroundColor = Color.Transparent.toArgb(),
+                    modifier = Modifier.padding(end = ShadeHeader.Dimensions.StatusIconsEndSpacing),
+                )
+                BatteryInfo(
+                    viewModel = viewModel,
+                    showIcon = true,
+                    useExpandedFormat = false,
+                    textColor = textColor,
+                )
+            }
+            NotificationSettingsButton(
+                viewModel = viewModel,
+                size = CosHeaderCompactButtonSize,
+                modifier = Modifier.padding(start = 10.dp),
+            )
+        }
+        return
+    }
+    Column(
+        modifier =
+            modifier
+                .sysuiResTag(ShadeHeader.TestTags.Root)
+                .fillMaxWidth()
+                .padding(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = statusBarHeight,
+                    bottom = 10.dp,
+                )
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f)) {
+                VariableDayDate(
+                    longerDateText = viewModel.longerDateText,
+                    shorterDateText = viewModel.shorterDateText,
+                    textColor = textColor,
+                )
+                // The clock is scaled as it is drawn, so reserve its scaled height.
+                Box(Modifier.height(CosHeaderClockHeight), contentAlignment = Alignment.CenterStart) {
+                    Clock(
+                        viewModel = viewModel,
+                        textColor = textColor,
+                        onClick = viewModel::onClockClicked,
+                        scale = CosHeaderClockScale,
+                    )
+                }
+            }
+            NotificationSettingsButton(viewModel = viewModel, size = CosHeaderButtonSize)
+        }
+        // Tapping the status icons opens Quick Settings, as their chip did.
+        ShadeStatusRowContent(
+            viewModel = viewModel,
+            modifier = Modifier.clickable(onClick = viewModel::onSystemIconChipClicked),
+            batteryTextColor = null,
+        )
+    }
+}
+
+@Composable
+private fun NotificationSettingsButton(
+    viewModel: ShadeHeaderViewModel,
+    size: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+            modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(ShadeHeader.Colors.textColor.copy(alpha = 0.16f))
+                .clickable(role = Role.Button, onClick = viewModel::onNotificationSettingsClicked),
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.notif_footer_btn_settings),
+            contentDescription = stringResource(R.string.notification_settings_button_description),
+            tint = ShadeHeader.Colors.textColor,
+            modifier = Modifier.size(size / 2),
+        )
+    }
+}
+
+private const val CosHeaderClockScale = 3.4f
+private val CosHeaderClockHeight = 64.dp
+private val CosHeaderButtonSize = 48.dp
+private val CosHeaderCompactButtonSize = 32.dp
 
 /**
  * Draws [content] with the dark-theme palette in the light theme when the shade is on Liquid Glass.

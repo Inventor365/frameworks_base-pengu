@@ -254,6 +254,14 @@ constructor(
         )
     }
 
+    /** Notifies that the notification settings button was clicked. */
+    fun onNotificationSettingsClicked() {
+        activityStarter.postStartActivityDismissingKeyguard(
+            Intent(Settings.ACTION_NOTIFICATION_SETTINGS),
+            0,
+        )
+    }
+
     fun onDualShadeEducationElementBoundsChange(
         element: DualShadeEducationElement,
         bounds: IntRect,
