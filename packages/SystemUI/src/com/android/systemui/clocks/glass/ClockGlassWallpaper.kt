@@ -25,13 +25,17 @@ import android.util.LruCache
 import java.util.concurrent.Executors
 
 object ClockGlassWallpaper {
+    // [art] tells the artwork glass from the wallpaper's (0), so either stays cached while the
+    // other shows and switching back needs no rebuild.
     private data class Key(val user: Int, val width: Int, val height: Int, val display: Int,
-        val which: Int)
+        val which: Int, val art: Int)
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private data class Cached(val generation: Int, val material: ClockGlass)
-    private val cache = LruCache<Key, Cached>(2)
+    private val cache = LruCache<Key, Cached>(4)
+    // What each wallpaper last drew with, shown while the glass for a new source is prepared.
+    private val shown = mutableMapOf<Int, ClockGlass>()
     private val loading = mutableSetOf<Key>()
     private val attempted = mutableSetOf<Key>()
     private val listeners = mutableSetOf<Runnable>()
@@ -39,6 +43,8 @@ object ClockGlassWallpaper {
     private var manager: WallpaperManager? = null
     // Media artwork drawn over the lock wallpaper: the lock screen glass is made from it instead.
     private var artwork: Bitmap? = null
+    private var artId = 0
+    private var artCount = 0
     /** The wallpaper & style gallery draws its live wallpapers here as a still picture. */
     private val galleryUri = Uri.parse("content://com.android.wallpaper.clockglass/wallpaper")
     private var galleryResolver: ContentResolver? = null
@@ -83,25 +89,26 @@ object ClockGlassWallpaper {
     fun setArtwork(bitmap: Bitmap?) {
         if (bitmap === artwork) return
         artwork = bitmap
-        reset()
+        artId = if (bitmap == null) 0 else ++artCount
         listeners.toList().forEach { it.run() }
     }
 
     fun get(context: Context, user: Int, requestedBlurRadii: IntArray,
         which: Int = WallpaperManager.FLAG_LOCK): ClockGlass? {
         val metrics = context.resources.displayMetrics
+        val art = artwork.takeIf { which != WallpaperManager.FLAG_SYSTEM }
         val key =
             Key(user, metrics.widthPixels.coerceAtLeast(1), metrics.heightPixels.coerceAtLeast(1),
-                runCatching { context.display?.displayId ?: 0 }.getOrDefault(0), which)
+                runCatching { context.display?.displayId ?: 0 }.getOrDefault(0), which,
+                if (art == null) 0 else artId)
         val cached = cache.get(key)
-        if (cached?.generation == generation) return cached.material
-        if (key in loading || !attempted.add(key)) return cached?.material
+        if (cached?.generation == generation) return cached.material.also { shown[which] = it }
+        if (key in loading || !attempted.add(key)) return cached?.material ?: shown[which]
         loading.add(key)
         val version = generation
         val blurRadii = (requestedBlurRadii +
             (cached?.material?.requestedBlurRadii() ?: intArrayOf())).distinct().toIntArray()
         val app = context.applicationContext ?: context
-        val art = artwork.takeIf { which != WallpaperManager.FLAG_SYSTEM }
         worker.execute {
             val result =
                 runCatching {
@@ -132,7 +139,7 @@ object ClockGlassWallpaper {
                 listeners.toList().forEach { it.run() }
             }
         }
-        return cached?.material
+        return cached?.material ?: shown[which]
     }
 
     private fun decode(context: Context, width: Int, height: Int, display: Int,
