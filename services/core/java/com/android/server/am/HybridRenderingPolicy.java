@@ -12,6 +12,7 @@ import android.content.ContentResolver;
 import android.content.pm.PackageManagerInternal;
 import android.database.ContentObserver;
 import android.os.SystemClock;
+import android.os.SystemProperties;
 import android.provider.Settings.Global;
 import android.text.TextUtils;
 import android.util.ArraySet;
@@ -41,10 +42,27 @@ final class HybridRenderingPolicy extends ContentObserver {
         mSystemUiPackage = systemUi == null ? null : systemUi.getPackageName();
         synchronized (this) {
             for (String key : new String[]{Global.HYBRID_RENDERING, Global.HYBRID_RENDERING_SYSTEMUI,
-                    Global.HYBRID_RENDERING_LAUNCHER, Global.HYBRID_RENDERING_APPS}) {
+                    Global.HYBRID_RENDERING_LAUNCHER, Global.HYBRID_RENDERING_APPS,
+                    VULKAN_COMPOSITION}) {
                 mResolver.registerContentObserver(Global.getUriFor(key), false, this);
             }
             mOptions = readOptions(null);
+            // For Laboratory, which cannot read system properties: what the device defaults to.
+            Global.putInt(mResolver, DEFAULT_VULKAN_SETTING, DEFAULT_VULKAN ? 1 : 0);
+            Global.putInt(mResolver, VULKAN_COMPOSITION_FIXED, COMPOSITION_FIXED ? 1 : 0);
+            syncVulkanComposition();
+        }
+    }
+
+    /** Laboratory's switch for SurfaceFlinger's Vulkan RenderEngine, applied at the next boot. */
+    private void syncVulkanComposition() {
+        final boolean on = Global.getInt(mResolver, VULKAN_COMPOSITION, 0) != 0;
+        if (SystemProperties.getBoolean(FORCE_VULKAN_PROP, false) != on) {
+            try {
+                SystemProperties.set(FORCE_VULKAN_PROP, on ? "true" : "false");
+            } catch (RuntimeException e) {
+                Slog.w("HybridRendering", "Cannot set " + FORCE_VULKAN_PROP, e);
+            }
         }
     }
 
@@ -59,6 +77,7 @@ final class HybridRenderingPolicy extends ContentObserver {
 
     @Override
     public synchronized void onChange(boolean selfChange) {
+        syncVulkanComposition();
         final Options previous = mOptions;
         final Options current = readOptions(previous);
         if (Objects.equals(previous, current)) return;
@@ -97,21 +116,32 @@ final class HybridRenderingPolicy extends ContentObserver {
 
     /** The renderer apps get without a choice of their own: the device's default. */
     private static final boolean DEFAULT_VULKAN =
-            android.os.SystemProperties.getBoolean("ro.hwui.use_vulkan", false);
+            SystemProperties.getBoolean("ro.hwui.use_vulkan", false);
+
+    private static final String DEFAULT_VULKAN_SETTING = "hybrid_rendering_default_vulkan";
+    private static final String VULKAN_COMPOSITION = "hybrid_rendering_vulkan_composition";
+    private static final String VULKAN_COMPOSITION_FIXED =
+            "hybrid_rendering_vulkan_composition_fixed";
+    private static final String FORCE_VULKAN_PROP = "persist.sys.sf.force_vulkan";
+
+    /** A device that picks SurfaceFlinger's backend itself, which the switch does not override. */
+    private static final boolean COMPOSITION_FIXED =
+            !SystemProperties.get("debug.renderengine.backend", "").isEmpty();
 
     /**
-     * Penguin: the apps picked here (and SystemUI or the launcher when their switches are on) use
-     * OpenGL; everything else keeps the device's default renderer.
+     * Penguin: the apps picked here (and SystemUI or the launcher when their switches are on) leave
+     * the device's default renderer: OpenGL where it defaults to Vulkan, Vulkan where it defaults
+     * to OpenGL. Everything else keeps the default.
      */
     private boolean requestsVulkan(Options options, String pkg, int userId,
             PackageManagerInternal pm, SparseArray<String> homes) {
         if (pkg == null) return false;
         if (options == null) return DEFAULT_VULKAN;
-        if (pkg.equals(mSystemUiPackage)) return DEFAULT_VULKAN && !options.systemUi;
-        return DEFAULT_VULKAN && !usesOpenGl(options, pkg, userId, pm, homes);
+        if (pkg.equals(mSystemUiPackage)) return DEFAULT_VULKAN != options.systemUi;
+        return DEFAULT_VULKAN != picked(options, pkg, userId, pm, homes);
     }
 
-    private boolean usesOpenGl(Options options, String pkg, int userId,
+    private boolean picked(Options options, String pkg, int userId,
             PackageManagerInternal pm, SparseArray<String> homes) {
         final boolean selected = options.apps.contains(pkg);
         if (selected == options.launcher) return selected;
