@@ -16,8 +16,14 @@
 package com.android.systemui.scene.ui.composable.transitions
 
 import com.android.compose.animation.scene.TransitionBuilder
+import com.android.compose.animation.scene.UserActionDistance
 
-fun TransitionBuilder.lockscreenToQuickSettingsSceneTransition(durationScale: Double = 1.0) {
+fun TransitionBuilder.lockscreenToQuickSettingsSceneTransition(
+    durationScale: Double = 1.0,
+    transitionDistancePx: Float? = null,
+) {
+    // Without a distance the swipe spans the whole panel, so it had to go most of the way down.
+    transitionDistancePx?.let { distance = UserActionDistance { _, _, _ -> it } }
     lockscreenFadeOutTransition(durationScale = durationScale)
     toQuickSettingsSceneTransition(durationScale = durationScale)
 }

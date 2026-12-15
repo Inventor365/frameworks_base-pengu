@@ -103,6 +103,8 @@ class SceneContainerTransitions(
 
             val lockscreenToShadeTransitionDistancePx =
                 resources.getDimension(R.dimen.lockscreen_shade_full_transition_distance)
+            val lockscreenToQsTransitionDistancePx =
+                resources.getDimension(R.dimen.lockscreen_qs_full_transition_distance)
 
             val singleShadeMarginHorizontalPx =
                 resources.getDimension(R.dimen.notification_panel_margin_horizontal)
@@ -238,7 +240,9 @@ class SceneContainerTransitions(
                 cuj = Cuj.CUJ_NOTIFICATION_SHADE_QS_EXPAND_COLLAPSE,
                 cujTag = TAG_EXPAND,
             ) {
-                lockscreenToQuickSettingsSceneTransition()
+                lockscreenToQuickSettingsSceneTransition(
+                    transitionDistancePx = lockscreenToQsTransitionDistancePx
+                )
             }
             from(Scenes.Lockscreen, to = Scenes.Gone) {
                 when {

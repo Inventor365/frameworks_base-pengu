@@ -1593,6 +1593,9 @@
     <!-- Distance that the full shade transition takes in order to complete.  -->
     <dimen name="lockscreen_shade_full_transition_distance">80dp</dimen>
 
+    <!-- Swipe distance of the lock screen to QS transition (the whole panel otherwise). -->
+    <dimen name="lockscreen_qs_full_transition_distance">200dp</dimen>
+
     <!-- Distance that the full shade transition takes in order for scrim to fully transition to
          the shade (in alpha) -->
     <dimen name="lockscreen_shade_scrim_transition_distance">@dimen/lockscreen_shade_full_transition_distance</dimen>

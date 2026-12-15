@@ -20,7 +20,6 @@ import androidx.compose.animation.core.tween
 import com.android.compose.animation.scene.Edge
 import com.android.compose.animation.scene.TransitionBuilder
 import com.android.systemui.brightness.ui.compose.BrightnessSlider
-import com.android.systemui.brightness.ui.compose.BrightnessSliderDimensions
 import com.android.systemui.notifications.ui.composable.Notifications
 import com.android.systemui.qs.shared.ui.QuickSettings.Elements
 import com.android.systemui.qs.ui.composable.QuickSettingsScene
@@ -49,15 +48,14 @@ fun TransitionBuilder.toQuickSettingsSceneTransition(durationScale: Double = 1.0
     fade(Notifications.Elements.HeadsUpNotificationPlaceholder)
     fade(Shade.Elements.BackgroundScrim)
 
-    // New all compose element
-    // Ideally, we would want to have the BrightnessSlider start right off screen and translate
-    // down,
-    // And have the other elements of the content slide anchored to that. But anchoredTranslate does
-    // not support that yet.
-    translate(
-        Elements.QuickSettingsContent,
-        y = -ShadeHeader.Dimensions.ExpandedHeight - BrightnessSliderDimensions.Default.thumbHeight,
-    )
+    // The content comes down from the top and fades in, as it leaves in
+    // quickSettingsToGoneTransition. Only nudged down and never faded, the whole panel showed over
+    // the lock screen at the start of a short pull and vanished when it was let go.
+    translate(Elements.QuickSettingsContent, Edge.Top, false)
+    fractionRange(start = .4f) {
+        fade(Elements.QuickSettingsContent)
+        fade(Elements.FooterActions)
+    }
     translate(Notifications.Elements.NotificationScrim, Edge.Top, false)
     translate(QuickSettingsScene.Companion.InternalScenes.Edit.rootElementKey, Edge.Top, true)
 }
