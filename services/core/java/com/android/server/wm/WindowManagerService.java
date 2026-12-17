@@ -361,6 +361,7 @@ import com.android.internal.policy.IShortcutService;
 import com.android.internal.policy.KeyInterceptionInfo;
 import com.android.internal.protolog.ProtoLog;
 import com.android.internal.protolog.WmProtoLogGroups;
+import com.android.internal.graphics.drawable.AxBlurCustomization;
 import com.android.internal.util.DumpUtils;
 import com.android.internal.util.FastPrintWriter;
 import com.android.internal.util.FrameworkStatsLog;
@@ -1599,6 +1600,9 @@ public class WindowManagerService extends IWindowManager.Stub
                 DEVELOPMENT_FORCE_DESKTOP_MODE_ON_EXTERNAL_DISPLAYS, 0) != 0;
         mDexEnabled = readDexEnabled(resolver);
         syncLiquidGlass(resolver);
+        final AxBlurCustomization glassCustomization =
+                AxBlurCustomization.getInstance(mContext);
+        glassCustomization.addListener(() -> syncGlassCustomization(glassCustomization));
 
         final String displaySettingsPath = Settings.Global.getString(resolver,
                 DEVELOPMENT_WM_DISPLAY_SETTINGS_PATH);
@@ -8017,6 +8021,32 @@ public class WindowManagerService extends IWindowManager.Stub
                 UserHandle.USER_CURRENT);
         SystemProperties.set(LIQUID_GLASS_REFRACTION_PROPERTY,
                 Integer.toString(Math.max(0, Math.min(100, refraction))));
+    }
+
+    // Penguin Laboratory's edge highlight and blur tint (Settings.Global ax_blur_*), which
+    // SurfaceFlinger draws on the glass cards it composites. See BlurFilter.cpp.
+    private static final String LIQUID_GLASS_RIM_PROPERTY = "persist.sys.penguin.liquid_glass_rim";
+    private static final String LIQUID_GLASS_AX_TINT_PROPERTY =
+            "persist.sys.penguin.liquid_glass_ax_tint";
+
+    private void syncGlassCustomization(AxBlurCustomization customization) {
+        final AxBlurCustomization.State state = customization.getState();
+        final AxBlurCustomization.Rim rim = state.rim;
+        final String value = !rim.enabled ? "" : String.format(java.util.Locale.ROOT,
+                "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%08x",
+                rim.style, Math.round(rim.strength * 100), Math.round(rim.lightAngleDeg),
+                Math.round(rim.lightIntensity * 100), Math.round(rim.oppositeLightIntensity * 100),
+                Math.round(rim.lightAngleRange * 100), Math.round(rim.glassEdgeWidthDp * 10),
+                Math.round(rim.glassEdgePower * 10), Math.round(rim.topAlpha * 100),
+                Math.round(rim.bottomAlpha * 100), Math.round(rim.sideAlpha * 100),
+                Math.round(rim.edgeWidthDp * 10), Math.round(rim.glowDepthDp * 10),
+                Math.round(rim.glowAlpha * 100), Math.round(rim.cornerWidthScale * 100),
+                Math.round(rim.cornerAlphaScale * 100), Math.round(rim.cornerTaperPower * 10),
+                rim.color);
+        SystemProperties.set(LIQUID_GLASS_RIM_PROPERTY, value);
+        final int tint = state.resolveTint(mContext, 0);
+        SystemProperties.set(LIQUID_GLASS_AX_TINT_PROPERTY,
+                (tint >>> 24) == 0 ? "" : String.format(java.util.Locale.ROOT, "%08x", tint));
     }
 
     private static final String DEX_GLASS_PROPERTY = "sys.penguin.liquid_glass.dex";
