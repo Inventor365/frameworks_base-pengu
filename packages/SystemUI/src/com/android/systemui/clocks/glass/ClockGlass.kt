@@ -31,7 +31,7 @@ class ClockGlass private constructor(val clear: Bitmap, private val referenceWid
     private val failedBlurs = mutableSetOf<Int>()
 
     internal fun isBlurReady(style: ClockGlassStyle, ready: Runnable): Boolean =
-        requestBlur(style.blurRadius.coerceIn(0, 120), ready) != null
+        requestBlur(style.blurRadius.coerceIn(0, 240), ready) != null
 
     internal fun requestedBlurRadii(): IntArray = synchronized(this) {
         (blurs.snapshot().keys + pending.keys).toIntArray()
@@ -184,7 +184,7 @@ class ClockGlass private constructor(val clear: Bitmap, private val referenceWid
             val height = maxOf(1, (background.height * scale).toInt())
             val small = Bitmap.createScaledBitmap(background, width, height, true)
             return ClockGlass(small, referenceWidth.coerceAtLeast(1), referenceHeight.coerceAtLeast(1)).apply {
-                blurRadii.map { it.coerceIn(0, 120) }.distinct().forEach { blurs.put(it, prepareBlur(it)) }
+                blurRadii.map { it.coerceIn(0, 240) }.distinct().forEach { blurs.put(it, prepareBlur(it)) }
             }
         }
     }

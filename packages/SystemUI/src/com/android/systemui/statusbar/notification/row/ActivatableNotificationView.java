@@ -923,6 +923,16 @@ public abstract class ActivatableNotificationView extends ExpandableOutlineView 
         mBackgroundNormal.setBlurClip(top, bottom);
     }
 
+    /** See {@link NotificationBackgroundView#setLockscreenGlass}. */
+    public void setLockscreenGlass(boolean lockscreen) {
+        mBackgroundNormal.setLockscreenGlass(lockscreen);
+    }
+
+    /** See {@link NotificationBackgroundView#setBlurViewAlpha}. */
+    public void setBlurViewAlpha(float alpha) {
+        mBackgroundNormal.setBlurViewAlpha(alpha);
+    }
+
     /** Suppresses/restores this row's background blur region while the stack is faded out. */
     public void setBlurRegionSuppressed(boolean suppressed) {
         mBackgroundNormal.setBlurRegionSuppressed(suppressed);

@@ -8,6 +8,7 @@ package com.android.systemui.keyguard.ui.composable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -59,6 +61,7 @@ import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.lifecycle.rememberViewModel
 import com.android.systemui.notifications.ui.composable.ScrollingNotificationPanel
 import com.android.systemui.penguin.LockscreenStack
+import com.android.systemui.penguin.NowBarStack
 import com.android.systemui.penguin.rememberCardDeckEndRoom
 import com.android.systemui.res.R
 import com.android.systemui.scene.session.shared.SessionStorage
@@ -115,8 +118,20 @@ constructor(
         val foldDistance = with(density) { FoldPull.toPx() }
         // 0 = laid out as a list, 1 = every card drawn into the folded card's place.
         val restack = remember { Animatable(0f) }
+        // Unlocking can take the stack away mid-fold: the shade would keep drawing it restacked.
+        DisposableEffect(Unit) {
+            onDispose {
+                LockscreenStack.restack = 0f
+                LockscreenStack.restackFade = 1f
+            }
+        }
         LaunchedEffect(restack) {
-            snapshotFlow { restack.value }.collect { LockscreenStack.restack = it.coerceIn(0f, 1f) }
+            snapshotFlow { restack.value }
+                .collect {
+                    LockscreenStack.restack = it.coerceIn(0f, 1f)
+                    NowBarStack.landing.value =
+                        if (NowBarStack.foldsCards()) it.coerceIn(0f, 1f) else 0f
+                }
         }
         LaunchedEffect(expanded, collapseRequested) {
             when {
@@ -127,13 +142,24 @@ constructor(
                     LockscreenStack.restackFade = 1f
                     restack.snapTo(1f)
                     expansion.snapTo(1f)
-                    restack.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 380f))
+                    if (NowBarStack.foldsCards()) {
+                        // The cards wait in the bar until the open list has laid them out.
+                        repeat(OpenLayoutFrames) { withFrameNanos {} }
+                        restack.animateTo(0f, tween(NowBarOpenMillis, easing = LinearEasing))
+                    } else {
+                        restack.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 560f))
+                    }
                     LockscreenStack.restackLift = 0f
+                }
+                expanded && NowBarStack.foldsCards() -> {
+                    // The cards fly into the now bar; the stack folds once they have landed.
+                    restack.animateTo(1f, tween(NowBarFoldMillis, easing = LinearEasing))
+                    LockscreenStack.collapse()
                 }
                 expanded -> {
                     // The cards collapse into the folded card's place while the folded stack takes
                     // over.
-                    restack.animateTo(1f, spring(dampingRatio = 1f, stiffness = 520f))
+                    restack.animateTo(1f, spring(dampingRatio = 1f, stiffness = 720f))
                     // The collapsed list fades out, then the folded stack fades in: a single card
                     // would otherwise snap from its expanded to its folded size.
                     animate(1f, 0f, animationSpec = tween(StackFadeMillis)) { value, _ ->
@@ -155,6 +181,11 @@ constructor(
                             0f,
                             tween(HandOffMillis, easing = FastOutSlowInEasing),
                         )
+                    }
+                    if (restack.value > 0f && NowBarStack.foldsCards()) {
+                        // Landed cards stay drawn away until the folded layout has hidden them.
+                        withFrameNanos {}
+                        withFrameNanos {}
                     }
                     restack.snapTo(0f)
                     LockscreenStack.restack = 0f
@@ -350,7 +381,8 @@ constructor(
                 belowNotifications = { Spacer(Modifier.height(rememberCardDeckEndRoom())) },
                 onEmptySpaceClick = LockscreenStack::requestCollapse,
                 modifier =
-                    Modifier.align(Alignment.BottomStart)
+                    // From the top: a short list rests under the clock, not at the bottom.
+                    Modifier.align(Alignment.TopStart)
                         .then(
                             if (columnWidth != null) Modifier.width(columnWidth)
                             else Modifier.fillMaxWidth()
@@ -376,7 +408,14 @@ constructor(
         /** Clears the lock icon under the status bar. */
         val TopGap = 48.dp
         /** How long the cards stay drawn collapsed while the folded stack lays them out. */
-        const val HandOffMillis = 320
-        const val StackFadeMillis = 160
+        const val HandOffMillis = 240
+        const val StackFadeMillis = 120
+        /**
+         * The flight into and out of the now bar runs linearly; each card eases on its own, one
+         * after another.
+         */
+        const val NowBarFoldMillis = 400
+        const val NowBarOpenMillis = 420
+        const val OpenLayoutFrames = 4
     }
 }

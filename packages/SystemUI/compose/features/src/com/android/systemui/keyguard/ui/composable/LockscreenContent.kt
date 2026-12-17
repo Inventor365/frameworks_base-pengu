@@ -226,6 +226,10 @@ class LockscreenContent(
         }
         // The stack fades out while folding into the now bar and under the glass bouncer.
         DisposableEffect(Unit) { onDispose { NowBarStack.alpha.value = 1f } }
+        DisposableEffect(Unit) { onDispose { NowBarStack.updateSink(0f) } }
+        LaunchedEffect(player) {
+            snapshotFlow { player?.nowBarFraction ?: 0f }.collect { NowBarStack.updateSink(it) }
+        }
         DisposableEffect(Unit) { onDispose { LockscreenStack.bouncerCover = 0f } }
         LaunchedEffect(Unit) {
             snapshotFlow { overlaid { it == Overlays.Bouncer }.coerceIn(0f, 1f) }
@@ -233,7 +237,8 @@ class LockscreenContent(
         }
         LaunchedEffect(Unit) {
             snapshotFlow {
-                    val fold = (1f - 2f * (player?.nowBarFraction ?: 0f)).coerceAtLeast(0f)
+                    val sunk = ((player?.nowBarFraction ?: 0f) - (NowBarStack.SINK_END - 0.05f)) / 0.05f
+                    val fold = 1f - sunk.coerceIn(0f, 1f)
                     val leaving =
                         (layoutState.currentTransition as? TransitionState.Transition.ChangeScene)
                             ?.takeIf { it.fromContent == contentKey }

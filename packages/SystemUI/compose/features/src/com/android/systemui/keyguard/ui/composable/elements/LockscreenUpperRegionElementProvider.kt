@@ -23,6 +23,12 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.LayoutInflater
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -95,6 +101,7 @@ import com.android.systemui.notifications.ui.composable.LocalLockscreenStackAlig
 import com.android.systemui.notifications.ui.composable.onPullDown
 import com.android.systemui.penguin.LockscreenPlayer
 import com.android.systemui.penguin.LockscreenStack
+import com.android.systemui.penguin.NowBarStack
 import com.android.systemui.plugins.keyguard.ui.composable.elements.BaseLockscreenElement.ElementSource
 import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenElement
 import com.android.systemui.plugins.keyguard.ui.composable.elements.LockscreenElementKeys.Clock
@@ -118,6 +125,7 @@ import kotlin.math.roundToInt
 
 private val FOLD_PILL_OFFSET = 64.dp
 private const val FOLD_PILL_SCALE = 0.6f
+private const val FOLD_PILL_SCALE_Y = 0.3f
 private val FOLD_BLUR = 24.dp
 
 @SysUISingleton
@@ -206,10 +214,18 @@ constructor(
                         LockscreenStack.pullDown = {}
                     }
                 }
+                // The cards fly into the now bar themselves, so the stack only goes once they
+                // are in it, and comes back for them to fly out.
+                val sunk by remember {
+                    derivedStateOf { (player?.nowBarFraction ?: 0f) >= NowBarStack.SINK_END }
+                }
+                val sinking by remember { derivedStateOf { (player?.nowBarFraction ?: 0f) > 0f } }
                 // Expanded in place, the stack is the lock screen's full height panel instead.
                 val expanded by LockscreenStack.expanded.collectAsStateWithLifecycle()
                 if (!expanded) AnimatedVisibility(
-                    viewModel.isNotificationStackActive && !folded,
+                    viewModel.isNotificationStackActive && !sunk,
+                    enter = if (sinking) EnterTransition.None else fadeIn() + expandVertically(),
+                    exit = if (sinking) ExitTransition.None else fadeOut() + shrinkVertically(),
                     modifier = Modifier.padding(top = stackTopPadding),
                 ) {
                     LockscreenElement(
@@ -272,15 +288,18 @@ constructor(
                 }
                 .layout { measurable, constraints ->
                     val placeable = measurable.measure(constraints.copy(minHeight = 0))
-                    val height = if (nowBar.nowBarFraction >= 0.5f) 0 else placeable.height
+                    // Kept until the stack's cards below are in the bar, so they do not jump.
+                    val height =
+                        if (nowBar.nowBarFraction >= NowBarStack.SINK_END) 0 else placeable.height
                     layout(placeable.width, height) { placeable.place(0, 0) }
                 }
                 .graphicsLayer {
-                    val out = (nowBar.nowBarFraction * 2f).coerceAtMost(1f)
+                    val out = (nowBar.nowBarFraction / 0.6f).coerceAtMost(1f)
                     // Stop short of the bottom edge, where the pill sits between the shortcuts.
                     translationY = out * (travel[0] - FOLD_PILL_OFFSET.toPx()).coerceAtLeast(0f)
+                    // The card narrows and flattens into the bar's shape as it sinks.
                     scaleX = 1f - (1f - FOLD_PILL_SCALE) * out
-                    scaleY = 1f - (1f - FOLD_PILL_SCALE) * out
+                    scaleY = 1f - (1f - FOLD_PILL_SCALE_Y) * out
                     alpha = 1f - out * out
                     val blur = out * FOLD_BLUR.toPx()
                     renderEffect =
@@ -302,8 +321,7 @@ constructor(
         }
 
         protected fun TransitionBuilder.configureClockCenteringTransition() {
-            val duration =
-                if (viewModel.shouldSkipTransition) 1 else CLOCK_CENTERING_DURATION_MILLIS
+            val duration = if (viewModel.shouldSkipTransition) 1 else CLOCK_FIT_DURATION_MILLIS
             spec = tween(duration, easing = Easings.Emphasized)
         }
 
@@ -386,8 +404,7 @@ constructor(
                     active = narrowScene == NarrowScenes.LargeClockWithNotifications,
                     animationSpec =
                         tween(
-                            if (viewModel.shouldSkipTransition) 1
-                            else CLOCK_CENTERING_DURATION_MILLIS,
+                            if (viewModel.shouldSkipTransition) 1 else CLOCK_FIT_DURATION_MILLIS,
                             easing = Easings.Emphasized,
                         ),
                 )
@@ -1004,6 +1021,8 @@ constructor(
 
     companion object {
         const val CLOCK_CENTERING_DURATION_MILLIS = 1000
+        /** The large clock moving and resizing for notifications or media; AOSP's 1s drags. */
+        const val CLOCK_FIT_DURATION_MILLIS = 400
 
         /** Share of the narrow upper region kept for the large clock when notifications show. */
         const val LARGE_CLOCK_WITH_NOTIFICATIONS_WEIGHT = 0.45f

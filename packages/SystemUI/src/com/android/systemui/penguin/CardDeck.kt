@@ -42,6 +42,24 @@ object CardDeck {
     /** How far each card behind on the lock screen shows below the one in front of it. */
     private val LOCKSCREEN_PEEK_DP = floatArrayOf(0f, 29f, 26f)
 
+    /**
+     * Like iOS, the cards that do not fit fold into a deck at the bottom: past the bottom line a
+     * card slows down and settles a little lower than the card in front of it, so each card behind
+     * shows a thinner edge than the one before ([DECK_PEEK_DP] in all, used up over
+     * [DECK_DECAY_DP] of scrolling), and shrinks by up to [DECK_SCALE].
+     */
+    private const val DECK_PEEK_DP = 22f
+    private const val DECK_DECAY_DP = 56f
+    const val DECK_SCALE = 0.12f
+    /** A card behind fades out as its edge gets thinner than this. */
+    private const val DECK_FADE_DP = 3f
+
+    @JvmStatic fun deckPeek(res: Resources): Float = px(res, DECK_PEEK_DP)
+
+    @JvmStatic fun deckDecay(res: Resources): Float = px(res, DECK_DECAY_DP)
+
+    @JvmStatic fun deckFade(res: Resources): Float = px(res, DECK_FADE_DP)
+
     /** In the shade, the smallest a card gets as it slides under the one in front of it. */
     const val MIN_SCALE = 0.8f
 

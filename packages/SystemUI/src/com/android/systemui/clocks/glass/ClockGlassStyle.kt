@@ -30,7 +30,7 @@ data class ClockGlassStyle(
     val rimWidth: Int = 92,
 ) {
     fun normalized() = copy(
-        blurRadius = blurRadius.coerceIn(0, 120), glyphBlur = glyphBlur.coerceIn(0, 1200), tintOpacity = tintOpacity.coerceIn(0, 100),
+        blurRadius = blurRadius.coerceIn(0, 240), glyphBlur = glyphBlur.coerceIn(0, 1200), tintOpacity = tintOpacity.coerceIn(0, 100),
         refraction = refraction.coerceIn(0, 400), refractionWidth = refractionWidth.coerceIn(10, 200),
         chromaticAberration = chromaticAberration.coerceIn(0, 50), contrast = contrast.coerceIn(100, 200),
         rimStrength = rimStrength.coerceIn(0, 500), rimRotation = rimRotation.coerceIn(0, 360),

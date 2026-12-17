@@ -29,6 +29,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.android.systemui.keyguard.ui.view.CLOCK_GLASS_CLOCK_ONLY_SETTING
 import com.android.systemui.keyguard.ui.view.CLOCK_GLASS_SETTING
 import com.android.systemui.keyguard.ui.view.ClockGlassMaterial
 import com.android.systemui.keyguard.ui.view.ClockGlassWallpaper
@@ -45,7 +46,23 @@ import com.android.systemui.keyguard.ui.view.ClockGlassWallpaper
  */
 @Composable
 fun Modifier.clockGlass(dozing: Boolean): Modifier {
-    if (!rememberClockGlassEnabled()) return this
+    if (!rememberSecureFlag(CLOCK_GLASS_SETTING)) return this
+    return glyphGlass(dozing)
+}
+
+/**
+ * The clock glass on the date and weather beside or under the clock, unless the glass is set to
+ * the time only.
+ */
+@Composable
+fun Modifier.dateWeatherGlass(dozing: Boolean): Modifier {
+    if (!rememberSecureFlag(CLOCK_GLASS_SETTING)) return this
+    if (rememberSecureFlag(CLOCK_GLASS_CLOCK_ONLY_SETTING)) return this
+    return glyphGlass(dozing)
+}
+
+@Composable
+private fun Modifier.glyphGlass(dozing: Boolean): Modifier {
     val material = rememberClockGlassMaterial() ?: return this
     if (dozing) return this
     val shader = remember(material) { material.newShader() }
@@ -83,18 +100,13 @@ fun Modifier.clockGlass(dozing: Boolean): Modifier {
 }
 
 @Composable
-private fun rememberClockGlassEnabled(): Boolean {
+private fun rememberSecureFlag(key: String): Boolean {
     val resolver = LocalContext.current.contentResolver
     val read = {
-        Settings.Secure.getIntForUser(
-            resolver,
-            CLOCK_GLASS_SETTING,
-            0,
-            ActivityManager.getCurrentUser(),
-        ) != 0
+        Settings.Secure.getIntForUser(resolver, key, 0, ActivityManager.getCurrentUser()) != 0
     }
-    var enabled by remember { mutableStateOf(read()) }
-    DisposableEffect(resolver) {
+    var enabled by remember(key) { mutableStateOf(read()) }
+    DisposableEffect(resolver, key) {
         val observer =
             object : ContentObserver(Handler(Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
@@ -102,7 +114,7 @@ private fun rememberClockGlassEnabled(): Boolean {
                 }
             }
         resolver.registerContentObserver(
-            Settings.Secure.getUriFor(CLOCK_GLASS_SETTING),
+            Settings.Secure.getUriFor(key),
             false,
             observer,
             UserHandle.USER_ALL,

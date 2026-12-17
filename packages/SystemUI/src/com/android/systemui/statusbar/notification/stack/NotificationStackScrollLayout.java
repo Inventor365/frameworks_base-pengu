@@ -101,6 +101,7 @@ import com.android.systemui.Dependency;
 import com.android.systemui.penguin.CardDeck;
 import com.android.systemui.penguin.LockscreenStack;
 import com.android.systemui.penguin.NowBarStack;
+import com.android.systemui.penguin.ShadeLaunchFade;
 import com.android.systemui.qs.shared.style.GlassBackdrop;
 import com.android.systemui.qs.shared.style.LiquidGlass;
 import com.android.systemui.Dumpable;
@@ -553,12 +554,18 @@ public class NotificationStackScrollLayout
      * The clip path used to clip the view in a rounded way.
      */
     private final Path mRoundedClipPath = new Path();
+    private final Path mCardClipNotch = new Path();
+    private final Path mCardClipRound = new Path();
+    private float mCardClipLeft;
+    private float mCardClipRight;
+    private float mCardClipRadius;
 
     /** The clip path defining where we are NOT allowed to draw. */
     private final Path mNegativeRoundedClipPath = new Path();
 
     private final Path mCardDeckPath = new Path();
     private final Path mCardDeckCoverPath = new Path();
+    private final Path mCardDeckClipPath = new Path();
     private final RectF mCardDeckBounds = new RectF();
     private final RectF mCardDeckCoverBounds = new RectF();
     private final Matrix mCardDeckMatrix = new Matrix();
@@ -669,6 +676,7 @@ public class NotificationStackScrollLayout
     /** Per card {dy, scale, alpha} while the open lock screen list folds or opens. */
     private final HashMap<View, float[]> mRestack = new HashMap<>();
     private final ArrayList<ExpandableView> mRestackRows = new ArrayList<>();
+    private final ArrayList<ExpandableView> mNowBarRows = new ArrayList<>();
     private final int[] mRestackLocation = new int[2];
     private boolean mRestacking;
     /** How far the shade has been revealed, 0 to 1: the cards cascade in with it. */
@@ -680,6 +688,13 @@ public class NotificationStackScrollLayout
     private static final float REVEAL_DROP_DP = 28f;
     private static final float REVEAL_DROP_STEP_DP = 10f;
     private boolean mRestackHandOff;
+    private static final float NOW_BAR_STAGGER = 0.08f;
+    private static final float NOW_BAR_STAGGER_TOTAL = 0.24f;
+    private static final float NOW_BAR_END_SCALE_X = 0.6f;
+    private static final float NOW_BAR_HEIGHT_DP = 56f;
+    private static final float NOW_BAR_FADE_START = 0.7f;
+    /** Where the bar sits above the bottom of the window before it has been laid out once. */
+    private static final float NOW_BAR_FALLBACK_DP = 96f;
     /** Alpha at which the folding front card hands over to the pill. */
     /** Part of the hand-off the pill waits before fading in. */
     private static final float PILL_FADE_DELAY = 0.25f;
@@ -689,6 +704,7 @@ public class NotificationStackScrollLayout
     // Each frame, as cards move and fade through their own render properties without a redraw
     // of this layout.
     private final ViewTreeObserver.OnPreDrawListener mBackdropUpdater = () -> {
+        updateCardClipTop();
         updateGlassBackdrop();
         updateBlurClips();
         return true;
@@ -701,14 +717,36 @@ public class NotificationStackScrollLayout
         if (clip) {
             mRoundedClipPath.computeBounds(mBlurClipBounds, true);
         }
+        // Once the shade has closed the stack has no clip, but its cards still sit where the
+        // panel left them.
+        final boolean closed = !clip && !mLaunchingNotification && SceneContainerFlag.isEnabled()
+                && mAmbientState.getExpansionFraction() == 0f && !isOnLockscreen()
+                && !mAmbientState.isCurrentSceneLockscreen() && !mAmbientState.isDozing();
+        final boolean lockscreen = isOnLockscreen() || mAmbientState.isCurrentSceneLockscreen()
+                || mAmbientState.isDozing();
+        float parentAlpha = 1f;
+        for (View v = this; v != null; v = v.getParent() instanceof View p ? p : null) {
+            parentAlpha *= v.getAlpha() * v.getTransitionAlpha();
+        }
+        updateNowBarSink();
         for (int i = 0; i < getChildCount(); i++) {
             if (!(getChildAt(i) instanceof ActivatableNotificationView row)) continue;
+            // Blur regions do not inherit view alpha, so fade them with the card and its parents.
+            row.setBlurViewAlpha(lockscreen ? row.getTransitionAlpha()
+                    : row.getAlpha() * row.getTransitionAlpha() * parentAlpha);
+            row.setLockscreenGlass(lockscreen);
             if (!clip) {
-                row.setBlurClip(Integer.MIN_VALUE, Integer.MAX_VALUE);
+                final boolean headsUp = row instanceof ExpandableNotificationRow enr
+                        && (enr.isHeadsUp() || enr.isHeadsUpAnimatingAway());
+                if (closed && !headsUp) {
+                    row.setBlurClip(0, 0);
+                } else {
+                    row.setBlurClip(deckBlurTop(row), Integer.MAX_VALUE);
+                }
                 continue;
             }
             final float y = row.getTop() + row.getTranslationY();
-            row.setBlurClip(Math.round(mBlurClipBounds.top - y),
+            row.setBlurClip(Math.max(Math.round(mBlurClipBounds.top - y), deckBlurTop(row)),
                     Math.round(mBlurClipBounds.bottom - y));
         }
     }
@@ -717,15 +755,21 @@ public class NotificationStackScrollLayout
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         getViewTreeObserver().addOnPreDrawListener(mBackdropUpdater);
+        ShadeLaunchFade.addListener(mLaunchFadeListener);
     }
+
+    private final Runnable mLaunchFadeListener =
+            () -> updateChildrenBlurRegionSuppression(getAlpha() * mBlurFade);
 
     @Override
     protected void onDetachedFromWindow() {
         getViewTreeObserver().removeOnPreDrawListener(mBackdropUpdater);
+        ShadeLaunchFade.removeListener(mLaunchFadeListener);
         for (View row : mBackdropRows) {
             GlassBackdrop.INSTANCE.update(row, null);
         }
         mBackdropRows = new HashSet<>();
+        if (mGlassPress != null) mGlassPress.reset();
         super.onDetachedFromWindow();
     }
     private float mEmptyTapX;
@@ -790,6 +834,7 @@ public class NotificationStackScrollLayout
         super(context, attrs, 0, 0);
         LockscreenStack.addRestackListener(this::updateRestack);
         NowBarStack.addPillListener(this::requestChildrenUpdate);
+        NowBarStack.addSinkListener(this::invalidate);
         // The deck changes the room kept at the bottom of the stack.
         CardDeck.observe(context, () -> {
             updateContentHeight();
@@ -932,6 +977,7 @@ public class NotificationStackScrollLayout
             if (mChildrenUpdateRequested) {
                 updateChildren();
                 mChildrenUpdateRequested = false;
+                updateBlurClips();
             }
         }
     }
@@ -1407,7 +1453,9 @@ public class NotificationStackScrollLayout
     @Override
     public void setPlaceholderAlpha(float alpha) {
         if (SceneContainerFlag.isUnexpectedlyInLegacyMode()) return;
+        if (mAmbientState.getPlaceholderAlpha() == alpha) return;
         mAmbientState.setPlaceholderAlpha(alpha);
+        requestChildrenUpdate();
     }
 
     @Override
@@ -1844,6 +1892,7 @@ public class NotificationStackScrollLayout
     @Override
     public void onVisibilityAggregated(boolean isVisible) {
         super.onVisibilityAggregated(isVisible);
+        if (!isVisible && mGlassPress != null) mGlassPress.reset();
         // The bouncer hides the stack without fading it; the rows' window blur would stay behind
         // as empty glass cards under it.
         if (mBlurRegionsHidden != !isVisible) {
@@ -1857,6 +1906,8 @@ public class NotificationStackScrollLayout
         if (!lockscreenBlurForNotifications()) {
             return;
         }
+        // The rows' window blur would outlive the shade by a frame after an app launch from it.
+        alpha *= ShadeLaunchFade.getAlpha();
         if (mBlurRegionFade != alpha) {
             mBlurRegionFade = alpha;
             for (int i = 0; i < getChildCount(); i++) {
@@ -2059,6 +2110,10 @@ public class NotificationStackScrollLayout
     public void setExpandFraction(float expandFraction) {
         if (SceneContainerFlag.isUnexpectedlyInLegacyMode()) return;
         final float oldFraction = mAmbientState.getExpansionFraction();
+        // A closed shade holds no press.
+        if (expandFraction == 0f && oldFraction != 0f && mGlassPress != null) {
+            mGlassPress.reset();
+        }
         final boolean wasExpanding = oldFraction != 0f && oldFraction != 1f;
         final boolean nowExpanding = expandFraction != 0f && expandFraction != 1f;
 
@@ -4526,7 +4581,10 @@ public class NotificationStackScrollLayout
 
     /** Computes the restack transforms from where the cards are now; called as the stack draws. */
     private void computeRestack() {
-        final float p = LockscreenStack.getRestack();
+        // The restack only belongs to the lock screen; a value left over must not reach the shade.
+        final boolean lockscreen = isOnLockscreen() || mAmbientState.isCurrentSceneLockscreen()
+                || mAmbientState.isDozing();
+        final float p = lockscreen ? LockscreenStack.getRestack() : 0f;
         if (p <= 0f && mRestack.isEmpty()) return;
         mRestack.clear();
         if (p > 0f) {
@@ -4549,8 +4607,15 @@ public class NotificationStackScrollLayout
                         ? first.getTranslationY()
                         : stackTop - mRestackLocation[1] + LockscreenStack.getRestackLift();
                 final float firstHeight = first.getActualHeight();
-                for (int k = 0; k < mRestackRows.size(); k++) {
-                    final ExpandableView row = mRestackRows.get(k);
+                // Only the cards the folded stack keeps in its pill fly into the now bar; the
+                // others fold into their place under the clock, eased like the flight.
+                final boolean bar = NowBarStack.foldsCards();
+                if (bar) computeNowBarRestack(p);
+                final float q = bar ? p * p * (3f - 2f * p) : p;
+                for (int i = 0, k = -1; i < mRestackRows.size(); i++) {
+                    final ExpandableView row = mRestackRows.get(i);
+                    if (mRestack.containsKey(row)) continue;
+                    k++;
                     final float top = row.getTranslationY();
                     final int behind = Math.min(k, 2);
                     final float deckScale = CardDeck.lockscreenScale(behind);
@@ -4564,10 +4629,10 @@ public class NotificationStackScrollLayout
                     final float alpha = k == 0
                             ? (LockscreenStack.isExpanded()
                                     ? LockscreenStack.getRestackFade()
-                                    : handOffShown(p))
-                            : k <= 2 ? 1f - p : Math.max(0f, 1f - 2f * p);
-                    mRestack.put(row, new float[] {
-                            (targetTop - top) * p, 1f + (scale - 1f) * p, alpha});
+                                    : handOffShown(q))
+                            : k <= 2 ? 1f - q : Math.max(0f, 1f - 2f * q);
+                    final float s = 1f + (scale - 1f) * q;
+                    mRestack.put(row, new float[] {(targetTop - top) * q, s, alpha, 0f, s});
                 }
             }
         }
@@ -4575,6 +4640,52 @@ public class NotificationStackScrollLayout
             if (getChildAt(i) instanceof ActivatableNotificationView anv) {
                 anv.setBlurRegionFade(mBlurRegionFade * restackAlpha(anv));
             }
+        }
+    }
+
+    /**
+     * Like ColorOS, the cards fly into the now bar one after another from the top card, shrinking
+     * into it and fading as they land; opening, they come out of it the same way.
+     */
+    private void computeNowBarRestack(float p) {
+        final float density = getResources().getDisplayMetrics().density;
+        final View root = getRootView();
+        final float barX = Float.isNaN(NowBarStack.getBarCenterX())
+                ? root.getWidth() / 2f : NowBarStack.getBarCenterX();
+        final float barY = Float.isNaN(NowBarStack.getBarCenterY())
+                ? root.getHeight() - NOW_BAR_FALLBACK_DP * density : NowBarStack.getBarCenterY();
+        final float toX = barX - mRestackLocation[0];
+        final float toY = barY - mRestackLocation[1];
+        mNowBarRows.clear();
+        for (int i = 0; i < mRestackRows.size(); i++) {
+            if (mRestackRows.get(i) instanceof ExpandableNotificationRow row
+                    && NowBarStack.foldsIntoBar(row.getKey())) {
+                mNowBarRows.add(row);
+            }
+        }
+        final int n = mNowBarRows.size();
+        final float step = n > 1 ? Math.min(NOW_BAR_STAGGER, NOW_BAR_STAGGER_TOTAL / (n - 1)) : 0f;
+        final float span = 1f - (n - 1) * step;
+        final boolean opening = LockscreenStack.isExpanded()
+                && !LockscreenStack.INSTANCE.getCollapseRequested().getValue();
+        for (int k = 0; k < n; k++) {
+            final ExpandableView row = mNowBarRows.get(k);
+            final float delay = (opening ? n - 1 - k : k) * step;
+            final float f = Math.max(0f, Math.min(1f, (p - delay) / span));
+            // Opening, a card leaves the bar quickly and settles into place; folding, it eases
+            // out of its place and is drawn into the bar.
+            final float e = opening ? f * f : f * f * (3f - 2f * f);
+            final float h = Math.max(1f, row.getActualHeight() * row.getScaleY());
+            final float top = row.getTop() + row.getTranslationY();
+            final float centerX = row.getLeft() + row.getWidth() / 2f;
+            final float sx = 1f - (1f - NOW_BAR_END_SCALE_X) * e;
+            final float syEnd = Math.max(0.15f, Math.min(1f, NOW_BAR_HEIGHT_DP * density / h));
+            final float sy = 1f + (syEnd - 1f) * e;
+            final float centerY = top + h / 2f + (toY - top - h / 2f) * e;
+            final float alpha = 1f - Math.max(0f, Math.min(1f,
+                    (e - NOW_BAR_FADE_START) / (1f - NOW_BAR_FADE_START)));
+            mRestack.put(row, new float[] {
+                    centerY - top - h / 2f * sy, sx, alpha, (toX - centerX) * e, sy});
         }
     }
 
@@ -4627,11 +4738,11 @@ public class NotificationStackScrollLayout
                 if (xform != null) {
                     // Same transform as drawRestackedChild.
                     final float centerX = row.getLeft() + row.getWidth() / 2f;
-                    top = baseTop + (top - baseTop) * xform[1] + xform[0];
-                    bottom = baseTop + (bottom - baseTop) * xform[1] + xform[0];
-                    left = centerX + (left - centerX) * xform[1];
-                    right = centerX + (right - centerX) * xform[1];
-                    radius *= xform[1];
+                    top = baseTop + (top - baseTop) * xform[4] + xform[0];
+                    bottom = baseTop + (bottom - baseTop) * xform[4] + xform[0];
+                    left = centerX + (left - centerX) * xform[1] + xform[3];
+                    right = centerX + (right - centerX) * xform[1] + xform[3];
+                    radius *= Math.min(xform[1], xform[4]);
                     alpha *= xform[2];
                 }
                 top = Math.max(top, clipTop);
@@ -4722,6 +4833,85 @@ public class NotificationStackScrollLayout
         return result;
     }
 
+    /** Per card while folding into the now bar: dx, dy, scaleX, scaleY, pivotX, pivotY. */
+    private final java.util.HashMap<View, float[]> mSinkXforms = new java.util.HashMap<>();
+    private final int[] mSinkLocation = new int[2];
+
+    /**
+     * Like ColorOS, the lock screen cards fly into the now bar one after another, top card
+     * first, narrowing, flattening and fading into it; unfolding flies them back out.
+     */
+    private void updateNowBarSink() {
+        final float p = NowBarStack.getSink();
+        if (p <= 0f || !isOnLockscreen()) {
+            if (!mSinkXforms.isEmpty()) {
+                for (View v : mSinkXforms.keySet()) {
+                    v.setTransitionAlpha(1f);
+                    v.setRenderEffect(null);
+                }
+                mSinkXforms.clear();
+            }
+            return;
+        }
+        final java.util.ArrayList<View> cards = new java.util.ArrayList<>();
+        for (int i = 0; i < getChildCount(); i++) {
+            final View child = getChildAt(i);
+            if (child instanceof ExpandableView && child != mShelf
+                    && child.getVisibility() == View.VISIBLE) {
+                cards.add(child);
+            }
+        }
+        cards.sort((a, b) -> Float.compare(a.getTop() + a.getTranslationY(),
+                b.getTop() + b.getTranslationY()));
+        for (View v : new java.util.ArrayList<>(mSinkXforms.keySet())) {
+            if (!cards.contains(v)) {
+                v.setTransitionAlpha(1f);
+                v.setRenderEffect(null);
+                mSinkXforms.remove(v);
+            }
+        }
+        final float density = getResources().getDisplayMetrics().density;
+        getLocationInWindow(mSinkLocation);
+        final View root = getRootView();
+        final float targetX = (Float.isNaN(NowBarStack.getBarCenterX())
+                ? root.getWidth() / 2f : NowBarStack.getBarCenterX()) - mSinkLocation[0];
+        final float targetY = (Float.isNaN(NowBarStack.getBarCenterY())
+                ? root.getHeight() - 64 * density : NowBarStack.getBarCenterY())
+                - mSinkLocation[1];
+        final int n = cards.size();
+        final float flight = NowBarStack.SINK_END - 0.25f;
+        final float step = n > 1 ? Math.min(0.08f, 0.2f / (n - 1)) : 0f;
+        for (int i = 0; i < n; i++) {
+            final View card = cards.get(i);
+            final float f = Math.max(0f, Math.min(1f, (p - 0.05f - i * step) / flight));
+            final float e = f * f * (3f - 2f * f);
+            final float height = card instanceof ExpandableView ev
+                    ? ev.getActualHeight() : card.getHeight();
+            final float cx = card.getLeft() + card.getWidth() / 2f;
+            final float cy = card.getTop() + card.getTranslationY() + height / 2f;
+            final float endScaleY = Math.max(0.15f,
+                    Math.min(1f, 56 * density / Math.max(1f, height)));
+            float[] x = mSinkXforms.get(card);
+            if (x == null) {
+                x = new float[6];
+                mSinkXforms.put(card, x);
+            }
+            x[0] = (targetX - cx) * e;
+            x[1] = (targetY - cy) * e;
+            x[2] = 1f - 0.4f * e;
+            x[3] = 1f - (1f - endScaleY) * e;
+            x[4] = cx;
+            x[5] = cy;
+            // They stay visible on the way and melt into the bar as they reach it.
+            final float melt = Math.max(0f, Math.min(1f, (e - 0.55f) / 0.45f));
+            card.setTransitionAlpha(1f - melt);
+            final float blur = e * e * 12 * density;
+            card.setRenderEffect(blur > 0.5f
+                    ? RenderEffect.createBlurEffect(blur, blur, android.graphics.Shader.TileMode.DECAL)
+                    : null);
+        }
+    }
+
     private static final long PILL_FADE_MS = 200;
     /** Wait after the fold for the folded stack's layout, which places the pill's icons. */
     private static final long PILL_SETTLE_MS = 120;
@@ -4756,9 +4946,9 @@ public class NotificationStackScrollLayout
         if (isStackedCard(child)) {
             clipAndTintCardDeckChild(canvas, (ExpandableNotificationRow) child, false, xform[2]);
         }
-        canvas.translate(0f, xform[0]);
+        canvas.translate(xform[3], xform[0]);
         final float pivotY = child.getTop() + child.getTranslationY();
-        canvas.scale(xform[1], xform[1], child.getLeft() + child.getWidth() / 2f, pivotY);
+        canvas.scale(xform[1], xform[4], child.getLeft() + child.getWidth() / 2f, pivotY);
         if (xform[2] < 1f) {
             if (xform[2] <= 0f) {
                 canvas.restoreToCount(save);
@@ -6605,6 +6795,7 @@ public class NotificationStackScrollLayout
     }
     @VisibleForTesting
     public void setStatusBarState(int statusBarState) {
+        if (statusBarState != mStatusBarState && mGlassPress != null) mGlassPress.reset();
         mStatusBarState = statusBarState;
         mAmbientState.setStatusBarState(statusBarState);
         if (!SceneContainerFlag.isEnabled()) {
@@ -7264,6 +7455,11 @@ public class NotificationStackScrollLayout
         if (Objects.equals(mScrollViewFields.clippingShape, shape)) return;
         mScrollViewFields.clippingShape = shape;
         mShouldUseRoundedRectClipping = shape != null;
+        buildClippingShapePath(shape);
+        invalidate();
+    }
+
+    private void buildClippingShapePath(@Nullable ShadeScrimShape shape) {
         mRoundedClipPath.reset();
         if (shape != null) {
             ShadeScrimBounds bounds = shape.getBounds();
@@ -7282,8 +7478,50 @@ public class NotificationStackScrollLayout
             mRoundedClipPath.addRoundRect(
                     bounds.getLeft(), bounds.getTop(), bounds.getRight(), bounds.getBottom(),
                     mRoundedClipCornerRadii, Path.Direction.CW);
+            roundCardClipTop(shape);
         }
-        invalidate();
+    }
+
+    /**
+     * Penguin: the stack's top edge is flat once the shade is open, so a card scrolled under it
+     * would lose its corners there. Round the clip where the card column meets it.
+     */
+    private void roundCardClipTop(ShadeScrimShape shape) {
+        mCardClipLeft = mSidePaddings;
+        mCardClipRight = getWidth() - mSidePaddings;
+        mCardClipRadius = cardClipRadius();
+        final float r = mCardClipRadius;
+        final float top = shape.getBounds().getTop();
+        if (shape.getTopRadius() != 0 || r <= 0f || mCardClipRight - mCardClipLeft < 2f * r) {
+            return;
+        }
+        mCardClipNotch.reset();
+        mCardClipNotch.addRect(mCardClipLeft, top, mCardClipRight, top + r, Path.Direction.CW);
+        mCardClipRound.reset();
+        mCardClipRound.addRoundRect(mCardClipLeft, top, mCardClipRight, top + 2f * r, r, r,
+                Path.Direction.CW);
+        mCardClipNotch.op(mCardClipRound, Path.Op.DIFFERENCE);
+        mRoundedClipPath.op(mCardClipNotch, Path.Op.DIFFERENCE);
+    }
+
+    private float cardClipRadius() {
+        for (int i = 0; i < getChildCount(); i++) {
+            if (getChildAt(i) instanceof ExpandableNotificationRow row) {
+                return row.getMaxRadius();
+            }
+        }
+        return getResources().getDimensionPixelSize(R.dimen.notification_corner_radius);
+    }
+
+    /** The card column or radius moved since the clip was built: build it again. */
+    private void updateCardClipTop() {
+        final ShadeScrimShape shape = mScrollViewFields.clippingShape;
+        if (shape == null || getWidth() == 0) return;
+        if (mCardClipLeft != mSidePaddings || mCardClipRight != getWidth() - mSidePaddings
+                || mCardClipRadius != cardClipRadius()) {
+            buildClippingShapePath(shape);
+            invalidate();
+        }
     }
 
     @Override
@@ -7654,6 +7892,20 @@ public class NotificationStackScrollLayout
     }
 
     private boolean drawChildUnbowed(Canvas canvas, View child, long drawingTime) {
+        final float[] sink = mSinkXforms.get(child);
+        if (sink != null) {
+            final int save = canvas.save();
+            // Cut along the cards in front, as in the folded stack: a card behind is drawn after
+            // them and would show through their glass with a flat cut top.
+            if (child instanceof ExpandableNotificationRow row) {
+                clipAndTintCardDeckChild(canvas, row, false, child.getTransitionAlpha());
+            }
+            canvas.translate(sink[0], sink[1]);
+            canvas.scale(sink[2], sink[3], sink[4], sink[5]);
+            final boolean result = super.drawChild(canvas, child, drawingTime);
+            canvas.restoreToCount(save);
+            return result;
+        }
         if (mShadeReveal < 1f && mRevealOrder.containsKey(child)
                 && mBlurEffect == null && mBlurFade >= 1f) {
             return drawRevealChild(canvas, child, drawingTime);
@@ -7727,8 +7979,142 @@ public class NotificationStackScrollLayout
 
     /** Whether the card stack puts this card behind the cards in front of it. */
     private boolean isStackedCard(View child) {
-        return CardDeck.getEnabled() && child instanceof ExpandableNotificationRow
-                && child.getTranslationZ() < mAmbientState.getBaseZHeight();
+        return child instanceof ExpandableNotificationRow row
+                && ((CardDeck.getEnabled() && isDeckRow(row)) || overlapsEarlierRow(row));
+    }
+
+    private boolean isDeckRow(View row) {
+        return mStackScrollAlgorithm.getCardDeckDepth(row) > 0
+                || row.getTranslationZ() < mAmbientState.getBaseZHeight();
+    }
+
+    /**
+     * Whether a card runs into a card above it, as while a group above it expands or collapses:
+     * it then slides under that card instead of showing it through its glass.
+     */
+    private boolean overlapsEarlierRow(ExpandableNotificationRow row) {
+        if (row.getTranslationZ() > mAmbientState.getBaseZHeight()
+                || (mRestack != null && mRestack.containsKey(row))) {
+            return false;
+        }
+        final float top = row.getTop() + row.getTranslationY() + row.getClipTopAmount();
+        for (int i = 0; i < getChildCount(); i++) {
+            final View child = getChildAt(i);
+            if (child == row) return false;
+            if (!(child instanceof ExpandableNotificationRow front)
+                    || front.getVisibility() != VISIBLE || front.getAlpha() <= 0f
+                    || front.getTranslationZ() != row.getTranslationZ()) {
+                continue;
+            }
+            final float frontTop = front.getTop() + front.getTranslationY();
+            final float frontBottom =
+                    frontTop + front.getActualHeight() - front.getClipBottomAmount();
+            if (frontTop < top && frontBottom > top + 1f) return true;
+        }
+        return false;
+    }
+
+    /** Whether {@code front} is drawn over {@code row} in the card stack. */
+    private final ArrayList<View> mTouchOrder = new ArrayList<>();
+
+    /**
+     * Of two cards at the same height the earlier one shows in front, the later one cut along it
+     * (see {@link #isInFrontOf}), so a tap has to reach the earlier one first. By default the
+     * later card would take it, like a card folded away behind the one shown.
+     */
+    @Override
+    public ArrayList<View> buildTouchDispatchChildList() {
+        final int count = getChildCount();
+        mTouchOrder.clear();
+        for (int i = 0; i < count; i++) {
+            final View child = getChildAt(i);
+            final float z = child.getZ();
+            int insert = mTouchOrder.size();
+            while (insert > 0 && mTouchOrder.get(insert - 1).getZ() > z) insert--;
+            mTouchOrder.add(insert, child);
+        }
+        // The last entry is tried first: within each run of equal Z, reverse the rows.
+        for (int start = 0; start < count; ) {
+            final float z = mTouchOrder.get(start).getZ();
+            int end = start + 1;
+            while (end < count && mTouchOrder.get(end).getZ() == z) end++;
+            int i = start;
+            int j = end - 1;
+            while (true) {
+                while (i < j && !(mTouchOrder.get(i) instanceof ExpandableNotificationRow)) i++;
+                while (i < j && !(mTouchOrder.get(j) instanceof ExpandableNotificationRow)) j--;
+                if (i >= j) break;
+                mTouchOrder.set(j, mTouchOrder.set(i, mTouchOrder.get(j)));
+                i++;
+                j--;
+            }
+            start = end;
+        }
+        return mTouchOrder;
+    }
+
+    private boolean isInFrontOf(ExpandableNotificationRow front, ExpandableNotificationRow row) {
+        final int depth = mStackScrollAlgorithm.getCardDeckDepth(row);
+        if (depth > 0) return mStackScrollAlgorithm.getCardDeckDepth(front) < depth;
+        if (front.getTranslationZ() != row.getTranslationZ()) {
+            return front.getTranslationZ() > row.getTranslationZ();
+        }
+        return mStackScrollAlgorithm.getCardDeckDepth(front) == 0
+                && indexOfChild(front) < indexOfChild(row);
+    }
+
+    private final Path mCardDeckTopPath = new Path();
+    private final float[] mCardDeckTopRadii = new float[8];
+    private final Matrix mCardDeckInverse = new Matrix();
+    private final float[] mCardDeckPoint = new float[2];
+
+    /**
+     * Penguin: a card in the deck only shows below the card in front of it. Next to that card's
+     * rounded bottom corners its straight sides would show as square wedges, so it is drawn as if
+     * its rounded top sat just behind that card's bottom edge. Uses {@link #mCardDeckBounds}.
+     */
+    private float deckTop(ExpandableNotificationRow row, float coveredBottom) {
+        return coveredBottom - row.getMaxRadius() * mCardDeckBounds.width()
+                / Math.max(1f, row.getWidth());
+    }
+
+    /** The bottom of the card covering the most of {@code row}, or NaN. */
+    private float deckCoveredBottom(ExpandableNotificationRow row) {
+        if (!getCardDeckRowPath(row, mCardDeckPath, mCardDeckBounds, false)) return Float.NaN;
+        float coveredBottom = Float.NaN;
+        for (int i = 0; i < getChildCount(); i++) {
+            if (!(getChildAt(i) instanceof ExpandableNotificationRow front)
+                    || front.getVisibility() != VISIBLE || front.getAlpha() <= 0f
+                    || restackAlpha(front) <= 0f
+                    || front == row || !isInFrontOf(front, row)
+                    || !getCardDeckRowPath(
+                            front, mCardDeckCoverPath, mCardDeckCoverBounds, false)
+                    || !RectF.intersects(mCardDeckBounds, mCardDeckCoverBounds)) {
+                continue;
+            }
+            if (Float.isNaN(coveredBottom) || mCardDeckCoverBounds.bottom > coveredBottom) {
+                coveredBottom = mCardDeckCoverBounds.bottom;
+            }
+        }
+        return coveredBottom;
+    }
+
+    /** Where a deck card's blur region starts, in its own coordinates, or MIN_VALUE. */
+    private int deckBlurTop(ActivatableNotificationView view) {
+        if (!(view instanceof ExpandableNotificationRow row) || !CardDeck.getEnabled()
+                || !isDeckRow(row)) {
+            return Integer.MIN_VALUE;
+        }
+        final float coveredBottom = deckCoveredBottom(row);
+        if (Float.isNaN(coveredBottom)) return Integer.MIN_VALUE;
+        final float top = deckTop(row, coveredBottom);
+        mCardDeckMatrix.set(row.getMatrix());
+        mCardDeckMatrix.postTranslate(row.getLeft(), row.getTop());
+        if (!mCardDeckMatrix.invert(mCardDeckInverse)) return Integer.MIN_VALUE;
+        mCardDeckPoint[0] = 0f;
+        mCardDeckPoint[1] = top;
+        mCardDeckInverse.mapPoints(mCardDeckPoint);
+        return (int) Math.floor(mCardDeckPoint[1]);
     }
 
     private boolean drawCardDeckChild(Canvas canvas, ExpandableNotificationRow row,
@@ -7744,22 +8130,44 @@ public class NotificationStackScrollLayout
             boolean reveal, float alpha) {
         if (!getCardDeckRowPath(row, mCardDeckPath, mCardDeckBounds, reveal)) return;
         float coveredBottom = mCardDeckBounds.top;
+        boolean covered = false;
         for (int i = 0; i < getChildCount(); i++) {
             if (!(getChildAt(i) instanceof ExpandableNotificationRow front)
                     || front.getVisibility() != VISIBLE || front.getAlpha() <= 0f
                     || restackAlpha(front) <= 0f
-                    || front.getTranslationZ() <= row.getTranslationZ()
+                    || front == row || !isInFrontOf(front, row)
                     || !getCardDeckRowPath(
                             front, mCardDeckCoverPath, mCardDeckCoverBounds, reveal)
                     || !RectF.intersects(mCardDeckBounds, mCardDeckCoverBounds)) {
                 continue;
             }
-            canvas.clipOutPath(mCardDeckCoverPath);
-            coveredBottom = Math.max(coveredBottom, mCardDeckCoverBounds.bottom);
+            // Only the card covering the most: the cards further in front cover less of it, and
+            // each extra clip-out multiplies the GPU programs the draw needs.
+            if (!covered || mCardDeckCoverBounds.bottom > coveredBottom) {
+                mCardDeckClipPath.set(mCardDeckCoverPath);
+                coveredBottom = Math.max(coveredBottom, mCardDeckCoverBounds.bottom);
+                covered = true;
+            }
         }
-        final float covered = MathUtils.constrain(
+        if (covered) canvas.clipOutPath(mCardDeckClipPath);
+        if (!isDeckRow(row)) return;
+        if (covered) {
+            final float top = deckTop(row, coveredBottom);
+            if (top > mCardDeckBounds.top) {
+                final float r = coveredBottom - top;
+                mCardDeckTopRadii[0] = mCardDeckTopRadii[1] = r;
+                mCardDeckTopRadii[2] = mCardDeckTopRadii[3] = r;
+                mCardDeckTopRadii[4] = mCardDeckTopRadii[5] = 0f;
+                mCardDeckTopRadii[6] = mCardDeckTopRadii[7] = 0f;
+                mCardDeckTopPath.reset();
+                mCardDeckTopPath.addRoundRect(mCardDeckBounds.left, top, mCardDeckBounds.right,
+                        mCardDeckBounds.bottom, mCardDeckTopRadii, Path.Direction.CW);
+                canvas.clipPath(mCardDeckTopPath);
+            }
+        }
+        final float coverage = MathUtils.constrain(
                 (coveredBottom - mCardDeckBounds.top) / mCardDeckBounds.height(), 0f, 1f);
-        final int tint = CardDeck.tint(getContext(), covered);
+        final int tint = CardDeck.tint(getContext(), coverage);
         mCardDeckPaint.setColor(tint);
         mCardDeckPaint.setAlpha(Math.round(Color.alpha(tint) * row.getAlpha() * alpha));
         canvas.drawPath(mCardDeckPath, mCardDeckPaint);
@@ -7786,9 +8194,17 @@ public class NotificationStackScrollLayout
         final float[] xform = mRestack != null ? mRestack.get(row) : null;
         if (xform != null) {
             // Drawn folding: map the outline the way drawRestackedChild draws the card.
-            mCardDeckMatrix.setScale(xform[1], xform[1], row.getLeft() + row.getWidth() / 2f,
+            mCardDeckMatrix.setScale(xform[1], xform[4], row.getLeft() + row.getWidth() / 2f,
                     row.getTop() + row.getTranslationY());
-            mCardDeckMatrix.postTranslate(0f, xform[0]);
+            mCardDeckMatrix.postTranslate(xform[3], xform[0]);
+            path.transform(mCardDeckMatrix);
+            mCardDeckMatrix.mapRect(bounds);
+        }
+        final float[] sink = mSinkXforms.get(row);
+        if (sink != null) {
+            // Flying into the now bar: map the outline the way drawChildUnbowed draws the card.
+            mCardDeckMatrix.setScale(sink[2], sink[3], sink[4], sink[5]);
+            mCardDeckMatrix.postTranslate(sink[0], sink[1]);
             path.transform(mCardDeckMatrix);
             mCardDeckMatrix.mapRect(bounds);
         }

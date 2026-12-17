@@ -45,7 +45,11 @@ final class NotificationGlassPress {
             case MotionEvent.ACTION_DOWN -> {
                 settle();
                 ExpandableView child = stack.getChildAtRawPosition(ev.getRawX(), ev.getRawY());
-                if (!(child instanceof ExpandableNotificationRow)) return;
+                // Not the cards folded into the now bar: they are still laid out, unseen.
+                if (!(child instanceof ExpandableNotificationRow) || !child.isShown()
+                        || child.getAlpha() <= 0f || child.getTransitionAlpha() <= 0f) {
+                    return;
+                }
                 mPressed = child;
                 mHeld = true;
                 mDownX = ev.getRawX();
@@ -60,6 +64,14 @@ final class NotificationGlassPress {
             }
             case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> release();
         }
+    }
+
+    /**
+     * Drops a press whose gesture went elsewhere without an up or cancel (the scene framework
+     * takes the unlock swipe): the card would stay lifted, over the next one.
+     */
+    void reset() {
+        settle();
     }
 
     private void release() {

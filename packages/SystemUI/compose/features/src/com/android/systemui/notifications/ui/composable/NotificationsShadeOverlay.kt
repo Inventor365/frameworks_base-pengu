@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -76,6 +77,7 @@ import com.android.systemui.penguin.rememberCardDeckPanelBottom
 import com.android.systemui.penguin.rememberCosFeature
 import com.android.systemui.penguin.rememberShadeMedia
 import com.android.systemui.penguin.slideSwitchAlpha
+import com.android.systemui.qs.shared.style.LocalGlassBlurAlpha
 import com.android.systemui.res.R
 import com.android.systemui.scene.session.ui.composable.SaveableSession
 import com.android.systemui.scene.shared.model.Overlays
@@ -317,6 +319,32 @@ constructor(
                     aboveNotifications = { modifier ->
                         // Penguin: the media player above the notifications, as on Lunaris.
                         if (viewModel.showMedia && rememberShadeMedia()) {
+                            // The card's window blur is not part of its layer: it fades with the
+                            // panel itself, or a closing shade leaves its glass behind.
+                            val mediaGlass =
+                                remember(layoutState, tabletSwitch) {
+                                    {
+                                        val transition = layoutState.currentTransition
+                                        when {
+                                            transition == null -> 1f
+                                            transition.key == CosShadeSwitch -> {
+                                                val leaving =
+                                                    transition.fromContent ==
+                                                        Overlays.NotificationsShade
+                                                if (tabletSwitch) {
+                                                    panelSwitchAlpha(leaving, transition.progress)
+                                                } else {
+                                                    slideSwitchAlpha(leaving, transition.progress)
+                                                }
+                                            }
+                                            transition.toContent == Overlays.NotificationsShade ->
+                                                transition.progress / MEDIA_GLASS_FADE
+                                            transition.fromContent == Overlays.NotificationsShade ->
+                                                (1f - transition.progress) / MEDIA_GLASS_FADE
+                                            else -> 1f
+                                        }.coerceIn(0f, 1f)
+                                    }
+                                }
                             Element(
                                 key = Media.Elements.MediaCarousel,
                                 modifier = modifier.padding(horizontal = notificationStackPadding),
@@ -324,11 +352,13 @@ constructor(
                                 // The same card as the lock screen's player, where it is on.
                                 val player = lockscreenPlayer.orElse(null)
                                 if (player?.isEnabled == true) {
-                                    player.ShadeCard(
-                                        viewModelFactory = viewModel.mediaViewModelFactory,
-                                        behavior = viewModel.mediaUiBehavior,
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
+                                    CompositionLocalProvider(LocalGlassBlurAlpha provides mediaGlass) {
+                                        player.ShadeCard(
+                                            viewModelFactory = viewModel.mediaViewModelFactory,
+                                            behavior = viewModel.mediaUiBehavior,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
                                 } else {
                                     Media(
                                         viewModelFactory = viewModel.mediaViewModelFactory,
@@ -380,6 +410,9 @@ private fun Modifier.screenCentredColumn(): Modifier {
         layout(constraints.maxWidth, placeable.height) { placeable.place(x, 0) }
     }
 }
+
+/** The share of the shade's pull over which the panel, and the media card's glass, fade. */
+private const val MEDIA_GLASS_FADE = 0.3f
 
 object NotificationsShade {
     object Elements {

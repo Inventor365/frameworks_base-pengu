@@ -222,7 +222,9 @@ fun ContentScope.OverlayShade(
           LocalLunarisSwitchArc provides lunarisArc,
       ) {
         if (cornerBackdrop) {
-            val visibility = remember(layoutState, contentKey) { { overlayShown(this@OverlayShade) } }
+            val visibility = remember(layoutState, contentKey) {
+                { overlayShown(this@OverlayShade) * com.android.systemui.penguin.ShadeLaunchFade.alpha }
+            }
             CornerGlassBackdrop(panel = { panelBounds }, visibility = visibility)
         }
         OverlayScrim(

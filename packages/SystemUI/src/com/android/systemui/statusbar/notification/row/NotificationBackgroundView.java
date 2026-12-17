@@ -49,6 +49,7 @@ import com.android.systemui.common.shared.colors.SurfaceEffectColors;
 import com.android.systemui.penguin.CosFeature;
 import com.android.systemui.penguin.CosFeatures;
 import com.android.systemui.qs.shared.style.LiquidGlass;
+import com.android.systemui.qs.shared.style.LiquidGlassTune;
 import com.android.systemui.res.R;
 import com.android.systemui.statusbar.notification.shared.NotificationAddXOnHoverToDismiss;
 import com.android.systemui.util.Assert;
@@ -91,6 +92,7 @@ public class NotificationBackgroundView extends View implements Dumpable,
     // When true, the blur region is forced to alpha 0 (dropped from the aggregator) but kept around.
     private boolean mBlurRegionSuppressed;
     private float mBlurRegionFade = 1f;
+    private float mBlurViewAlpha = 1f;
     // The part of the card inside the stack's clip. A window blur region ignores the clips of the
     // views around it, so without this the frost shows past the stack's edges as it scrolls.
     private int mBlurClipTop = Integer.MIN_VALUE;
@@ -278,14 +280,17 @@ public class NotificationBackgroundView extends View implements Dumpable,
 
     /** Draws the blur drawable, its region cut to {@link #setBlurClip}. */
     private void drawBlur(Canvas canvas) {
+        // getBounds() is the drawable's own rect, which setBounds() overwrites: keep the full edges.
         final Rect bounds = mBackgroundBlurDrawable.getBounds();
-        final int top = Math.max(bounds.top, mBlurClipTop);
-        final int bottom = Math.max(top, Math.min(bounds.bottom, mBlurClipBottom));
-        if (top != bounds.top || bottom != bounds.bottom) {
+        final int fullTop = bounds.top;
+        final int fullBottom = bounds.bottom;
+        final int top = Math.max(fullTop, mBlurClipTop);
+        final int bottom = Math.max(top, Math.min(fullBottom, mBlurClipBottom));
+        if (top != fullTop || bottom != fullBottom) {
             mBackgroundBlurDrawable.setBounds(bounds.left, top, bounds.right, bottom);
         }
-        final boolean cutTop = top > bounds.top;
-        final boolean cutBottom = bottom < bounds.bottom;
+        final boolean cutTop = top > fullTop;
+        final boolean cutBottom = bottom < fullBottom;
         if (cutTop != mBlurCutTop || cutBottom != mBlurCutBottom) {
             mBlurCutTop = cutTop;
             mBlurCutBottom = cutBottom;
@@ -310,7 +315,8 @@ public class NotificationBackgroundView extends View implements Dumpable,
         if (mBackgroundBlurDrawable == null || mDontModifyCorners) {
             return;
         }
-        final float top = mBlurCutTop ? 0f : mCornerRadii[0];
+        // Cut at the top by the stack, whose clip is rounded where it meets a card.
+        final float top = mCornerRadii[0];
         final float bottom = mBlurCutBottom ? 0f : mCornerRadii[4];
         mBackgroundBlurDrawable.setCornerRadius(top, top, top, top, bottom, bottom, bottom, bottom);
     }
@@ -478,7 +484,9 @@ public class NotificationBackgroundView extends View implements Dumpable,
     private int surfaceFor(int tintColor) {
         if (tintColor != mNormalColor || !LiquidGlass.isEnabled(getContext())) return tintColor;
         // Light theme text needs a light frost behind it.
-        if (isLightTheme() && !(mHeadsUpGlass && isCosShade())) return COS_LIGHT_CARD_FROST;
+        if (isLightTheme() && !(mHeadsUpGlass && isCosShade())) {
+            return LiquidGlassTune.axTinted(COS_LIGHT_CARD_FROST);
+        }
         if (mHeadsUpGlass) return LiquidGlass.headsUpSurface();
         return LiquidGlass.viewSurface();
     }
@@ -544,13 +552,34 @@ public class NotificationBackgroundView extends View implements Dumpable,
         // At 0 the card keeps its region and shows what is behind it clearly.
         mBackgroundBlurDrawable.setBlurRadius(LiquidGlass.isEnabled(getContext())
                 ? Math.max(1, Math.round(radius * LiquidGlass.notifLook(getContext(),
-                        LiquidGlass.NOTIF_BLUR, 100) / 100f))
+                        mLockscreenGlass ? LiquidGlass.LOCK_BLUR : LiquidGlass.NOTIF_BLUR,
+                        100) / 100f))
                 : radius);
     }
 
-    /** Re-reads the Liquid Glass notification blur and material. */
+    private boolean mLockscreenGlass;
+
+    /** Whether the card is on the lock screen, whose blur has its own Liquid Glass slider. */
+    public void setLockscreenGlass(boolean lockscreen) {
+        if (mLockscreenGlass == lockscreen) return;
+        mLockscreenGlass = lockscreen;
+        if (mBackgroundBlurDrawable != null) {
+            updateCosMaterial();
+            invalidate();
+        }
+    }
+
+    /** Re-reads the Liquid Glass notification blur and material, and the theme's card colour. */
     public void refreshGlassLook() {
+        // The view outlives theme changes: the tint and glass checks compare against this colour.
+        if (notificationRowTransparency()) {
+            mNormalColor = SurfaceEffectColors.surfaceEffect1(getContext());
+        } else {
+            mNormalColor = mContext.getColor(
+                    com.android.internal.R.color.materialColorSurfaceContainerHigh);
+        }
         updateCosMaterial();
+        if (mTintColor != 0 && mBackground != null) setTint(mTintColor);
     }
 
     private static final float COS_HEADS_UP_BLUR_DP = 14f;
@@ -718,8 +747,21 @@ public class NotificationBackgroundView extends View implements Dumpable,
         }
     }
 
+    /** The card's own alpha, which its blur region does not inherit. */
+    public void setBlurViewAlpha(float alpha) {
+        if (mBlurViewAlpha == alpha) {
+            return;
+        }
+        mBlurViewAlpha = alpha;
+        if (mBackgroundBlurDrawable != null) {
+            mBackgroundBlurDrawable.setAlpha(blurRegionAlpha());
+            invalidate();
+        }
+    }
+
     private int blurRegionAlpha() {
-        return mBlurRegionSuppressed ? 0 : Math.round(mDrawableAlpha * mBlurRegionFade);
+        return mBlurRegionSuppressed
+                ? 0 : Math.round(mDrawableAlpha * mBlurRegionFade * mBlurViewAlpha);
     }
 
     /**
@@ -816,7 +858,10 @@ public class NotificationBackgroundView extends View implements Dumpable,
                 + " suppressed=" + mBlurRegionSuppressed
                 + " fade=" + mBlurRegionFade
                 + " drawableAlpha=" + mDrawableAlpha
-                + " tint=" + Integer.toHexString(mTintColor);
+                + " tint=" + Integer.toHexString(mTintColor)
+                + " viewAlpha=" + mBlurViewAlpha
+                + " region=" + blurRegionAlpha()
+                + " clip=" + mBlurClipTop + ".." + mBlurClipBottom;
     }
 
     @Override

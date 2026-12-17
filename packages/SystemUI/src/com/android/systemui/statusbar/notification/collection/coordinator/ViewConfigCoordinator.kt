@@ -16,6 +16,7 @@
 
 package com.android.systemui.statusbar.notification.collection.coordinator
 
+import com.android.internal.graphics.drawable.AxBlurCustomization
 import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
@@ -75,9 +76,16 @@ internal constructor(
             override fun onChange(selfChange: Boolean, uri: Uri?) {
                 // Blur and tint only change the card background; the text settings need new
                 // views. A slider writes on every step, so apply once it rests.
-                if (uri != BLUR_URI && uri != TINT_URI) glassLookReinflate = true
+                val axTint = uri in AX_TINT_URIS
+                if (uri != BLUR_URI && uri != LOCK_BLUR_URI && uri != TINT_URI && !axTint) {
+                    glassLookReinflate = true
+                }
                 glassLookHandler.removeCallbacks(applyGlassLook)
-                glassLookHandler.postDelayed(applyGlassLook, GLASS_LOOK_DELAY_MS)
+                // The blur tint reaches the glass through its own listener first.
+                glassLookHandler.postDelayed(
+                    applyGlassLook,
+                    if (axTint) AX_TINT_DELAY_MS else GLASS_LOOK_DELAY_MS,
+                )
             }
         }
 
@@ -121,6 +129,14 @@ internal constructor(
         for (key in LiquidGlass.NOTIF_KEYS) {
             context.contentResolver.registerContentObserver(
                 Settings.Secure.getUriFor(key),
+                false,
+                glassLookObserver,
+                UserHandle.USER_ALL,
+            )
+        }
+        for (uri in AX_TINT_URIS) {
+            context.contentResolver.registerContentObserver(
+                uri,
                 false,
                 glassLookObserver,
                 UserHandle.USER_ALL,
@@ -208,6 +224,16 @@ internal constructor(
         private val DEBUG = Compile.IS_DEBUG && Log.isLoggable(TAG, Log.DEBUG)
         private val BLUR_URI = Settings.Secure.getUriFor(LiquidGlass.NOTIF_BLUR)
         private val TINT_URI = Settings.Secure.getUriFor(LiquidGlass.NOTIF_TINT)
+        private val LOCK_BLUR_URI = Settings.Secure.getUriFor(LiquidGlass.LOCK_BLUR)
         private const val GLASS_LOOK_DELAY_MS = 120L
+        private const val AX_TINT_DELAY_MS = 400L
+        private val AX_TINT_URIS =
+            listOf(
+                    AxBlurCustomization.TINT_ENABLED,
+                    AxBlurCustomization.TINT_MODE,
+                    AxBlurCustomization.TINT_COLOR,
+                    AxBlurCustomization.TINT_ALPHA,
+                )
+                .map { Settings.Global.getUriFor(it) }
     }
 }

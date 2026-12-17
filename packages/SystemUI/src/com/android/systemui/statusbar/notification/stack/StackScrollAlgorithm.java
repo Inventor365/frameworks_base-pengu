@@ -20,6 +20,7 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.content.Context;
 import android.content.res.Resources;
+import android.util.ArrayMap;
 import android.util.ArraySet;
 import android.util.MathUtils;
 import android.view.View;
@@ -64,6 +65,8 @@ public class StackScrollAlgorithm {
 
     private static final String TAG = "StackScrollAlgorithm";
     private static final SourceType STACK_SCROLL_ALGO = SourceType.from("StackScrollAlgorithm");
+    private static final SourceType CARD_DECK_ROUNDNESS = SourceType.from("CardDeck");
+    /** How much of a stacked card is covered when its content has faded out. */
     private final ViewGroup mHostView;
     private final HeadsUpAnimator mHeadsUpAnimator;
 
@@ -99,11 +102,22 @@ public class StackScrollAlgorithm {
     private float mStackFadeOut;
     private float mStackLargeHeight;
     private float mStackLargeLimitHeight;
+    private float mDeckPeek;
+    private float mDeckDecay;
+    private float mDeckFade;
     private final ArrayList<ExpandableNotificationRow> mDeckRows = new ArrayList<>();
     private final ArrayList<SectionHeaderView> mStackHeaders = new ArrayList<>();
     private final ArrayList<Float> mStackHeaderCovers = new ArrayList<>();
     private final ArraySet<ExpandableNotificationRow> mStackedRows = new ArraySet<>();
     private final ArraySet<ExpandableNotificationRow> mStackedNow = new ArraySet<>();
+    // How deep in the shade's deck each card is, 1 for the first card behind. Kept apart from the
+    // Z translation: a child with a Z is drawn in a separate pass without the clip that cuts it
+    // along the cards in front, so the deck cards stay at Z 0.
+    private final ArrayMap<ExpandableNotificationRow, Integer> mDeckDepth = new ArrayMap<>();
+    // The cards of a deck, and the card in front of it, are rounded like separate cards even
+    // where the list joins them: value 1 rounds both ends, 2 only the bottom.
+    private final ArrayMap<ExpandableNotificationRow, Integer> mDeckRoundNow = new ArrayMap<>();
+    private final ArrayMap<ExpandableNotificationRow, Integer> mDeckRounded = new ArrayMap<>();
     private final ArraySet<ExpandableNotificationRow> mFadedRows = new ArraySet<>();
     private final ArraySet<ExpandableNotificationRow> mFadedNow = new ArraySet<>();
 
@@ -158,6 +172,9 @@ public class StackScrollAlgorithm {
         mStackFadeOut = CardDeck.fadeOut(res);
         mStackLargeHeight = CardDeck.largeHeight(res);
         mStackLargeLimitHeight = CardDeck.largeLimitHeight(res);
+        mDeckPeek = CardDeck.deckPeek(res);
+        mDeckDecay = CardDeck.deckDecay(res);
+        mDeckFade = CardDeck.deckFade(res);
         mHeadsUpAnimator.updateResources(context);
     }
 
@@ -197,12 +214,21 @@ public class StackScrollAlgorithm {
             AmbientState ambientState) {
         mStackedNow.clear();
         mFadedNow.clear();
+        mDeckDepth.clear();
+        mDeckRoundNow.clear();
         final float fold = lockscreenDeckFold(algorithmState, ambientState);
         if (fold > 0f) {
             foldLockscreenDeck(ambientState, fold);
         } else if (algorithmState.cardStack && !Float.isNaN(algorithmState.stackBottom)) {
             stackShade(algorithmState, ambientState);
         }
+        // Every card keeps its full corners, also where it meets the card next to it.
+        for (int i = 0; i < algorithmState.visibleChildren.size(); i++) {
+            if (algorithmState.visibleChildren.get(i) instanceof ExpandableNotificationRow row) {
+                mDeckRoundNow.put(row, 1);
+            }
+        }
+        updateDeckRoundness();
         // The cards that left the stack get their size and content back. One that is no longer
         // laid out keeps them while it animates out, then gets them back at once, or its view
         // state would copy the small size back when it is shown again.
@@ -212,6 +238,7 @@ public class StackScrollAlgorithm {
             if (algorithmState.visibleChildren.contains(row)) {
                 row.getViewState().setScaleX(1f);
                 row.getViewState().setScaleY(1f);
+                row.getViewState().clipTopAmount = 0;
                 // Each pass starts from the view as drawn, so until it has grown back the next
                 // pass would take its smaller size up again: keep giving it its full size.
                 if (row.getScaleX() != 1f || row.getScaleY() != 1f) mStackedNow.add(row);
@@ -235,6 +262,31 @@ public class StackScrollAlgorithm {
         mStackedRows.addAll(mStackedNow);
         mFadedRows.clear();
         mFadedRows.addAll(mFadedNow);
+    }
+
+    private void updateDeckRoundness() {
+        for (int i = 0; i < mDeckRoundNow.size(); i++) {
+            final ExpandableNotificationRow row = mDeckRoundNow.keyAt(i);
+            final Integer was = mDeckRounded.get(row);
+            final int round = mDeckRoundNow.valueAt(i);
+            if (was != null && was == round) continue;
+            row.requestRoundness(round == 1 ? 1f : 0f, 1f, CARD_DECK_ROUNDNESS, false);
+        }
+        for (int i = 0; i < mDeckRounded.size(); i++) {
+            final ExpandableNotificationRow row = mDeckRounded.keyAt(i);
+            if (!mDeckRoundNow.containsKey(row)) {
+                row.requestRoundnessReset(CARD_DECK_ROUNDNESS, false);
+            }
+        }
+        mDeckRounded.clear();
+        mDeckRounded.putAll(mDeckRoundNow);
+    }
+
+    /** How deep in the shade's deck the card is, or 0 when it is not in it. */
+    public int getCardDeckDepth(View view) {
+        final Integer depth = view instanceof ExpandableNotificationRow row
+                ? mDeckDepth.get(row) : null;
+        return depth == null ? 0 : depth;
     }
 
     private static boolean canStack(ExpandableNotificationRow row, AmbientState ambientState) {
@@ -263,14 +315,10 @@ public class StackScrollAlgorithm {
         // Where the card above ends, as laid out: the card under it fades out as it reaches the
         // bottom.
         float previousBottom = Float.NEGATIVE_INFINITY;
+        float previousTop = Float.NEGATIVE_INFINITY;
+        // Cards end above this line; below it, down to the bottom, the deck shows their edges.
+        final float deckLine = bottom - mDeckPeek;
         int depth = 0;
-        int last = -1;
-        for (int i = 0; i < children.size(); i++) {
-            if (children.get(i) instanceof ExpandableNotificationRow
-                    && !children.get(i).getViewState().gone) {
-                last = i;
-            }
-        }
         for (int i = 0; i < children.size(); i++) {
             final ExpandableView view = children.get(i);
             final ExpandableViewState state = view.getViewState();
@@ -284,41 +332,39 @@ public class StackScrollAlgorithm {
             final float y = state.getYTranslation();
             final int height = state.height;
             if (!canStack(row, ambientState)) {
+                previousTop = y;
                 previousBottom = y + height;
                 continue;
             }
-            // Tall cards stack as if they had a limited height.
-            final float stackHeight = height > mStackLargeHeight
-                    ? Math.min(height, mStackLargeLimitHeight) : height;
-            // Only the last card starts slowing down and shrinking before it reaches the bottom;
-            // the others stop there, as on ColorOS.
-            final boolean early = i == last && height <= mStackLargeHeight;
-            final float slowFrom = bottom - stackHeight
-                    - (early ? mStackTranslationDamping : 0f);
-            final float shrinkFrom = bottom - stackHeight - (early ? mStackScaleDamping : 0f);
-            if (y <= slowFrom && y <= shrinkFrom) {
-                previousBottom = y + height;
+            // Like iOS: past the bottom line the card slows down and settles a little under the
+            // card in front of it, shrinking as it goes, so the cards behind show thinning edges.
+            final float layoutBottom = y + height;
+            final float over = layoutBottom - deckLine;
+            if (over <= 0f) {
+                state.clipTopAmount = 0;
+                previousTop = y;
+                previousBottom = layoutBottom;
                 continue;
             }
-            // Past slowFrom the card moves slower than the list, and stops with its bottom at the
-            // bottom of the stack once the list has moved it all the way past it.
-            final float slowSpan = bottom - slowFrom;
-            final float top = y <= slowFrom ? y : MathUtils.lerp(slowFrom, bottom - stackHeight,
-                    MathUtils.saturate((y - slowFrom) / slowSpan));
-            final float shrink = y <= shrinkFrom ? 0f : MathUtils.saturate(
-                    (y - shrinkFrom) / ((mStackScaleDamping + stackHeight) * 1.5f));
-            final float scale = MathUtils.lerp(1f, CardDeck.MIN_SCALE, shrink);
+            final float t = 1f - (float) Math.exp(-over / mDeckDecay);
+            final float drawnBottom = deckLine + mDeckPeek * t;
+            final float scale = 1f - CardDeck.DECK_SCALE * t;
+            final float drawnTop = drawnBottom - height * scale;
             final float alpha = previousBottom == Float.NEGATIVE_INFINITY ? 1f
-                    : MathUtils.saturate((bottom - previousBottom) / mStackFadeOut);
-            // Scaled from its top edge, placed where the card scaled about its middle would be.
-            state.setYTranslation(top + height * (1f - scale) / 2f,
-                    "StackScrollAlgorithm.cardStack");
+                    : MathUtils.saturate((drawnBottom - previousBottom) / mDeckFade);
+            // Scaled from its top edge. A card taller than the one in front only shows below that
+            // card's top, not in the gap above it.
+            state.setYTranslation(drawnTop, "StackScrollAlgorithm.cardStack");
+            state.clipTopAmount = previousTop == Float.NEGATIVE_INFINITY ? 0
+                    : (int) Math.max(0f, (previousTop - drawnTop) / scale);
             state.inShelf = false;
-            state.setZTranslation(baseZ - ++depth * STACK_Z_STEP);
+            state.setZTranslation(0f);
+            mDeckDepth.put(row, ++depth);
             state.setAlpha(state.getAlpha() * alpha, "StackScrollAlgorithm.cardStack");
             state.hidden = alpha <= 0f;
             scaleCard(row, scale);
-            previousBottom = top + height;
+            previousTop = Math.max(drawnTop, previousTop);
+            previousBottom = drawnBottom;
         }
         // A section header moves up with the card under it and fades as the card above it slides
         // over it.
@@ -1024,8 +1070,10 @@ public class StackScrollAlgorithm {
                     viewState.inShelf = false;
                     // As quick settings open over the single shade, the bottom of the stack goes
                     // down off the screen with the cards instead of holding them at its bottom.
+                    // Only while the notifications are open: the split QS panel opens alone.
                     algorithmState.stackBottom = stackTop + stackBottom(ambientState)
-                            + ambientState.getQsExpansionFraction() * mHostView.getHeight();
+                            + ambientState.getQsExpansionFraction()
+                                    * ambientState.getExpansionFraction() * mHostView.getHeight();
                 } else if (ambientState.isExpansionChanging()) {
                     // We later update shelf state, then hide views below the shelf.
                     viewState.hidden = false;

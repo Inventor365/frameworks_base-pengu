@@ -38,6 +38,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import com.android.systemui.clocks.glass.ClockGlassWallpaper as CustomClockGlassWallpaper
+import com.android.systemui.qs.shared.style.LiquidGlass
 import com.android.systemui.clocks.glass.glassFallbackPicture
 
 const val CLOCK_GLASS_SETTING = "lock_screen_clock_glass"
@@ -221,15 +222,20 @@ class ClockGlassMaterial(
 
     companion object {
         private const val RIM_ROTATION = 141.0
-        private const val BLUR_RADIUS = 120
+        const val BLUR_RADIUS = 120
         private const val MAX_WIDTH = 540f
 
-        fun prepare(background: Bitmap, screenWidth: Int, screenHeight: Int): ClockGlassMaterial {
+        fun prepare(
+            background: Bitmap,
+            screenWidth: Int,
+            screenHeight: Int,
+            blurRadius: Int = BLUR_RADIUS,
+        ): ClockGlassMaterial {
             val scale = minOf(1f, MAX_WIDTH / background.width)
             val width = maxOf(1, (background.width * scale).toInt())
             val height = maxOf(1, (background.height * scale).toInt())
             val clear = Bitmap.createScaledBitmap(background, width, height, true)
-            val blurred = blur(clear, BLUR_RADIUS, maxOf(screenWidth, screenHeight))
+            val blurred = blur(clear, blurRadius, maxOf(screenWidth, screenHeight))
             val sides =
                 Bitmap.createScaledBitmap(
                     blurred,
@@ -350,6 +356,30 @@ object ClockGlassWallpaper {
             }
         }
 
+    // Penguin Laboratory's lock screen blur.
+    private val blurChanged =
+        object : ContentObserver(main) {
+            override fun onChange(selfChange: Boolean) {
+                generation++
+                val app = appContext ?: return
+                artwork?.let {
+                    artwork = null
+                    setArtwork(app, it)
+                }
+                load(app, keyFor(app))
+            }
+        }
+
+    private fun blurRadius(context: Context): Int =
+        ClockGlassMaterial.BLUR_RADIUS *
+            Settings.Secure.getIntForUser(
+                    context.contentResolver,
+                    LiquidGlass.LOCK_BLUR,
+                    100,
+                    ActivityManager.getCurrentUser(),
+                )
+                .coerceIn(0, 200) / 100
+
     fun listen(context: Context, listener: Runnable) {
         val app = context.applicationContext ?: context
         if (manager == null) {
@@ -366,6 +396,12 @@ object ClockGlassWallpaper {
                     )
                 }
                 .onFailure { Log.w(TAG, "Cannot watch the gallery wallpaper", it) }
+            app.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(LiquidGlass.LOCK_BLUR),
+                false,
+                blurChanged,
+                UserHandle.USER_ALL,
+            )
         }
         listeners.add(listener)
     }
@@ -395,6 +431,7 @@ object ClockGlassWallpaper {
                             centerCrop(bitmap, key.width, key.height),
                             key.width,
                             key.height,
+                            blurRadius(context),
                         )
                     }
                     .onFailure { Log.w(TAG, "Cannot prepare the clock glass from artwork", it) }
@@ -431,6 +468,7 @@ object ClockGlassWallpaper {
         loading = key
         val version = generation
         val app = context.applicationContext ?: context
+        val radius = blurRadius(app)
         worker.execute {
             val result =
                 runCatching {
@@ -440,7 +478,7 @@ object ClockGlassWallpaper {
                                 .onFailure { Log.w(TAG, "Cannot read the wallpaper", it) }
                                 .getOrNull()
                                 ?: glassFallbackPicture(userContext, key.width, key.height)
-                        ClockGlassMaterial.prepare(picture, key.width, key.height)
+                        ClockGlassMaterial.prepare(picture, key.width, key.height, radius)
                     }
                     .onFailure { Log.w(TAG, "Cannot prepare the clock glass", it) }
                     .getOrNull()

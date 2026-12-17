@@ -340,8 +340,13 @@ public class NotificationShelf extends ActivatableNotificationView {
     /** Tells the now bar which notifications the lock screen pill holds. */
     private void publishPillKeys(StackScrollAlgorithm.StackScrollAlgorithmState algorithmState,
             boolean hidden) {
+        // While the list is open in place, the folded stack's pill keeps its last contents.
+        final boolean folded = mAmbientState.isOnKeyguard() && !LockscreenStack.isExpanded();
         if (hidden || !mAmbientState.isOnKeyguard() || algorithmState.firstViewInShelf == null) {
             NowBarStack.setPillKeys(Collections.emptyList());
+            if (folded && (algorithmState.firstViewInShelf == null || !hidden)) {
+                NowBarStack.setFoldedPillKeys(Collections.emptySet());
+            }
             return;
         }
         List<String> keys = new ArrayList<>();
@@ -358,6 +363,7 @@ public class NotificationShelf extends ActivatableNotificationView {
             }
         }
         NowBarStack.setPillKeys(keys);
+        if (folded) NowBarStack.setFoldedPillKeys(new java.util.HashSet<>(keys));
     }
 
     /**

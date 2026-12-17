@@ -43,6 +43,7 @@ import com.android.systemui.Dependency
 import com.android.systemui.clocks.glass.ClockGlassController
 import com.android.systemui.clocks.glass.ClockGlassStyle
 import com.android.systemui.keyguard.ui.view.CLOCK_GLASS_CLOCK_ONLY_SETTING
+import com.android.systemui.qs.shared.style.LiquidGlass
 import com.android.systemui.keyguard.ui.view.CLOCK_GLASS_SETTING
 import com.android.systemui.media.MediaSessionManager
 import com.android.systemui.plugins.statusbar.StatusBarStateController
@@ -97,6 +98,10 @@ class ClockStyle @JvmOverloads constructor(
     private val textGlass = ClockGlassController(this)
     private var textGlassEnabled = false
     private var textGlassClockOnly = false
+    // Penguin Laboratory's lock screen blur, in percent of the glass's own.
+    private var lockBlur = 100
+
+    private fun ClockGlassStyle.lockBlurred() = copy(blurRadius = blurRadius * lockBlur / 100)
     private var albumArtColorEnabled = false
     private var currentAlbumColor: Int? = null
 
@@ -212,6 +217,7 @@ class ClockStyle @JvmOverloads constructor(
             CLOCK_GRADIENT_RADIUS_KEY,
             CLOCK_GLASS_SETTING,
             CLOCK_GLASS_CLOCK_ONLY_SETTING,
+            LiquidGlass.LOCK_BLUR,
         )
         if (!forHome) statusBarStateController.addCallback(statusBarStateListener)
         if (albumArtColorEnabled) {
@@ -345,6 +351,10 @@ class ClockStyle @JvmOverloads constructor(
             }
             CLOCK_GLASS_CLOCK_ONLY_SETTING -> {
                 textGlassClockOnly = TunerService.parseInteger(newValue, 0) != 0
+                applyClockColors()
+            }
+            LiquidGlass.LOCK_BLUR -> {
+                lockBlur = TunerService.parseInteger(newValue, 100).coerceIn(0, 200)
                 applyClockColors()
             }
             CLOCK_GRADIENT_RADIUS_KEY -> {
@@ -720,8 +730,8 @@ class ClockStyle @JvmOverloads constructor(
             if (glassHere) {
                 textGlass.add(
                     tc,
-                    if (ClockGlassController.isDate(tc)) ClockGlassStyle.DATE_DEFAULT
-                    else ClockGlassStyle(),
+                    (if (ClockGlassController.isDate(tc)) ClockGlassStyle.DATE_DEFAULT
+                    else ClockGlassStyle()).lockBlurred(),
                 )
             }
         }
@@ -757,8 +767,8 @@ class ClockStyle @JvmOverloads constructor(
             if (glassHere) {
                 textGlass.add(
                     tv,
-                    if (ClockGlassController.isDate(tv)) ClockGlassStyle.DATE_DEFAULT
-                    else ClockGlassStyle(),
+                    (if (ClockGlassController.isDate(tv)) ClockGlassStyle.DATE_DEFAULT
+                    else ClockGlassStyle()).lockBlurred(),
                 )
             }
         }

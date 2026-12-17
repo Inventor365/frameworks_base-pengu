@@ -71,9 +71,12 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
+import com.android.internal.graphics.drawable.AxBlurCustomization
+import com.android.internal.graphics.drawable.AxBlurRimPainter
 import com.android.internal.graphics.drawable.BackgroundBlurDrawable
 import com.android.systemui.common.shared.model.Icon
 import com.android.systemui.penguin.CosFeature
+import com.android.systemui.penguin.ShadeLaunchFade
 import com.android.systemui.penguin.rememberCosFeature
 import com.android.systemui.res.R
 import kotlin.math.abs
@@ -258,6 +261,8 @@ object LiquidGlass {
 
     /** Notification card blur, in percent of the default (0 to 200). */
     const val NOTIF_BLUR = "penguin_liquid_glass_notif_blur"
+    /** Lock screen glass blur, in percent of the default (0 to 200): cards and the clock. */
+    const val LOCK_BLUR = "penguin_liquid_glass_lock_blur"
     /** Notification card tint, darker (-100) to lighter (100). */
     const val NOTIF_TINT = "penguin_liquid_glass_notif_tint"
     /** Size of the app name in the notification header, in percent (80 to 130). */
@@ -271,7 +276,7 @@ object LiquidGlass {
 
     @JvmField
     val NOTIF_KEYS =
-        arrayOf(NOTIF_BLUR, NOTIF_TINT, NOTIF_HEADER_SIZE, NOTIF_HEADER_WEIGHT, NOTIF_TITLE_WEIGHT)
+        arrayOf(NOTIF_BLUR, LOCK_BLUR, NOTIF_TINT, NOTIF_HEADER_SIZE, NOTIF_HEADER_WEIGHT, NOTIF_TITLE_WEIGHT)
 
     @JvmStatic
     fun notifLook(context: Context, key: String, default: Int): Int =
@@ -411,6 +416,15 @@ object LiquidGlass {
         canvas.translate(-bounds.left, -bounds.top)
         canvas.drawPath(path, glowPaint)
         return bitmap
+    }
+
+    private val roundGlowRadii = FloatArray(8)
+
+    /** The glow of a rounded rect with one corner [radius], at any size. */
+    @JvmStatic
+    fun drawRoundGlow(canvas: Canvas, rect: RectF, radius: Float, density: Float, strength: Float) {
+        roundGlowRadii.fill(radius)
+        drawRoundRectGlow(canvas, rect, roundGlowRadii, density, strength)
     }
 
     private fun drawRoundRectGlow(
@@ -553,9 +567,27 @@ object LiquidGlass {
     private val rimRect = RectF()
     private val rimRadii = FloatArray(8)
 
+    // The edge highlight painter caches its rim per size, so each size keeps its own.
+    private val axPainters =
+        object : android.util.LruCache<Long, AxBlurRimPainter>(24) {
+            override fun create(key: Long) = AxBlurRimPainter()
+        }
+
     @JvmStatic
     fun drawRim(canvas: Canvas, rect: RectF, radii: FloatArray, density: Float) {
         if (rect.isEmpty) return
+        val ax = LiquidGlassTune.axRim
+        if (ax != null && ax.enabled) {
+            val key =
+                (rect.width().roundToInt().toLong() shl 40) or
+                    (rect.height().roundToInt().toLong() shl 20) or
+                    radii[0].roundToInt().toLong()
+            axPainters.get(key)!!.draw(
+                canvas, ax, density, rect.left, rect.top, rect.right, rect.bottom,
+                radii[0], radii, 255,
+            )
+            return
+        }
         rimPath.reset()
         rimPath.addRoundRect(rect, radii, android.graphics.Path.Direction.CW)
         drawRoundRectGlow(canvas, rect, radii, density, LiquidGlassTune.f("view_glow", 0.5f))
@@ -615,6 +647,7 @@ object LiquidGlassTune {
     internal fun start(context: Context) {
         handler.removeCallbacks(poll)
         handler.post(poll)
+        startAx(context)
         if (userResolver != null) return
         val resolver = context.contentResolver
         userResolver = resolver
@@ -711,10 +744,63 @@ object LiquidGlassTune {
                 .toLongOrNull(16)?.toInt() ?: default
         return when (name) {
             "surface", "control" ->
-                tint(scaleAlpha(tuned, userScale(QS_FROST)), (user[QS_TINT] ?: 0).coerceIn(-100, 100) / 100f)
+                axTinted(
+                    tint(scaleAlpha(tuned, userScale(QS_FROST)), (user[QS_TINT] ?: 0).coerceIn(-100, 100) / 100f)
+                )
+            "view_surface", "headsup_surface", "lockscreen_surface" -> axTinted(tuned)
             "dim", "scrim", "panel" -> scaleAlpha(tuned, userScale(QS_DIM))
             else -> tuned
         }
+    }
+
+    /** The blur edge highlight (Settings.Global ax_blur_rim_*), drawn instead of our rim. */
+    @Volatile
+    var axRim: AxBlurCustomization.Rim? = null
+        private set
+
+    // A ROM without the blur customization classes runs this SystemUI too: leave them alone there.
+    private val axAvailable =
+        runCatching {
+                Class.forName("com.android.internal.graphics.drawable.AxBlurCustomization")
+            }
+            .isSuccess
+
+    /** The blur tint (Settings.Global ax_blur_tint_override_*), 0 when off. */
+    @Volatile
+    var axTint: Int = 0
+        private set
+
+    private var axListening = false
+
+    private fun startAx(context: Context) {
+        if (axListening || !axAvailable) return
+        axListening = true
+        val ax = AxBlurCustomization.getInstance(context)
+        ax.addListener {
+            val state = ax.state
+            axRim = state.rim
+            axTint = state.resolveTint(context, 0)
+            values.clear()
+            generation.value++
+        }
+    }
+
+    /** [color] with the blur tint laid over it. */
+    @JvmStatic
+    fun axTinted(color: Int): Int {
+        val t = axTint
+        val ta = (t ushr 24) / 255f
+        if (ta <= 0f) return color
+        val ca = (color ushr 24) / 255f
+        val a = ta + ca * (1f - ta)
+        if (a <= 0f) return color
+        fun ch(shift: Int): Int {
+            val tc = (t shr shift) and 0xFF
+            val cc = (color shr shift) and 0xFF
+            return ((tc * ta + cc * ca * (1f - ta)) / a).roundToInt().coerceIn(0, 255)
+        }
+        return ((a * 255f).roundToInt().coerceIn(0, 255) shl 24) or
+            (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
     }
 }
 
@@ -776,6 +862,7 @@ private data class GlassRimElement(val shape: Shape, val strength: Float) :
 private class GlassRimNode(private var shape: Shape, private var strength: Float) :
     Modifier.Node(), DrawModifierNode {
     private var rim: GlassRim? = null
+    private var axPainter: AxBlurRimPainter? = null
 
     fun update(shape: Shape, strength: Float) {
         this.shape = shape
@@ -804,6 +891,27 @@ private class GlassRimNode(private var shape: Shape, private var strength: Float
                     .also { rim = it }
             }
         drawContent()
+        val ax = LiquidGlassTune.axRim
+        if (ax != null && ax.enabled) {
+            val painter = axPainter ?: AxBlurRimPainter().also { axPainter = it }
+            drawIntoCanvas {
+                painter.draw(
+                    it.nativeCanvas,
+                    ax,
+                    density,
+                    0f,
+                    0f,
+                    size.width,
+                    size.height,
+                    corner ?: 0f,
+                    null,
+                    if (corner == null) r.edge else null,
+                    (255 * strength).roundToInt().coerceIn(0, 255),
+                    null,
+                )
+            }
+            return
+        }
         r.draw(this)
     }
 }
@@ -820,7 +928,7 @@ private class GlassRim(
     private val bounds = RectF(0f, 0f, size.width, size.height)
     private val glowRound = shape.simpleCornerRadius(size, densityScope, layoutDirection)
     val corner = glowRound
-    private val edge by lazy { shape.toPath(size, densityScope, layoutDirection).asAndroidPath() }
+    val edge by lazy { shape.toPath(size, densityScope, layoutDirection).asAndroidPath() }
     // Rounded shapes of one size differ only by their radius; anything else hashes its outline.
     private val glowShape =
         if (glowRound != null) glowRound.toBits() xor 0x5EED else LiquidGlass.shapeHashOf(edge, bounds)
@@ -867,7 +975,13 @@ private class GlassRim(
     fun draw(scope: ContentDrawScope) =
         with(scope) {
             drawIntoCanvas {
-                LiquidGlass.drawGlow(it.nativeCanvas, glowShape, { edge }, bounds, density, strength)
+                if (glowRound != null) {
+                    // Nine-sliced from a mask per radius: a glow per size missed the cache on
+                    // every frame of a resize and blurred the whole shape on the CPU each time.
+                    LiquidGlass.drawRoundGlow(it.nativeCanvas, bounds, glowRound, density, strength)
+                } else {
+                    LiquidGlass.drawGlow(it.nativeCanvas, glowShape, { edge }, bounds, density, strength)
+                }
             }
             if (sheen != null) drawPath(edge.asComposePath(), sheen)
             if (dark > 0f) {
@@ -1107,7 +1221,9 @@ fun Modifier.glassBlurRegion(shape: Shape, material: Int = 0, clipSideways: Bool
     val rimRadii = remember { FloatArray(8) }
     val overArtPath = remember { Path() }
     LaunchedEffect(fade, allowed) {
-        androidx.compose.runtime.snapshotFlow { if (allowed()) fade().coerceIn(0f, 1f) else 0f }
+        androidx.compose.runtime.snapshotFlow {
+                if (allowed()) (fade() * ShadeLaunchFade.alpha).coerceIn(0f, 1f) else 0f
+            }
             .collect { alpha ->
                 val blur = drawable[0] ?: return@collect
                 if (alpha < 0.01f) blur.setVisible(false, false)
@@ -1204,7 +1320,8 @@ fun Modifier.glassBlurRegion(shape: Shape, material: Int = 0, clipSideways: Bool
                 // Observe pre-draw invalidation and read animated clip limits in the draw phase.
                 visible.value
                 var shown = currentBounds()
-                val alpha = fade().coerceIn(0f, 1f)
+                // Window blur ignores view alpha: it follows the launch fade by hand.
+                val alpha = (fade() * ShadeLaunchFade.alpha).coerceIn(0f, 1f)
                 if (!allowed() || alpha < 0.01f || shown.width < 1f || shown.height < 1f) {
                     drawable[0]?.let { blur ->
                         blur.setVisible(false, false)

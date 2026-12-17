@@ -24,6 +24,10 @@ import androidx.compose.runtime.DisposableEffect
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -78,7 +82,12 @@ constructor(
             LaunchedEffect(visible) { if (!visible) DepthSubject.get()?.setMediaCardBounds(null) }
             AnimatedVisibility(
                 visible,
-                enter = expandVertically(expandFrom = Alignment.Top),
+                // The Penguin player fits the clock to the card: the card takes its full height at
+                // once and fades in while the clock eases out of its way, instead of the clock
+                // trailing a growing card.
+                enter =
+                    if (player != null) fadeIn(tween(CARD_FADE_IN_MS))
+                    else expandVertically(expandFrom = Alignment.Top),
                 exit = fadeOut(),
                 // Keep the depth wallpaper subject from drawing over the card
                 modifier =
@@ -117,3 +126,5 @@ constructor(
         }
     }
 }
+
+private const val CARD_FADE_IN_MS = 200

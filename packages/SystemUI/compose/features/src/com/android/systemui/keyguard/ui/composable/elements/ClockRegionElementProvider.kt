@@ -104,13 +104,13 @@ constructor(
             val smartspaceXPadding = dimensionResource(R.dimen.smartspace_padding_horizontal)
             val clockTopPadding = dimensionResource(R.dimen.keyguard_clock_top_margin)
 
+            val dozing by keyguardInteractor.isDozing.collectAsStateWithLifecycle()
             Column {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(top = clockTopPadding),
                 ) {
                     with(LocalDensity.current) {
-                        val dozing by keyguardInteractor.isDozing.collectAsStateWithLifecycle()
                         LockscreenElement(
                             Clock.Small,
                             Modifier.clockGlass(dozing)
@@ -128,7 +128,8 @@ constructor(
                     if (!shouldDateWeatherBeBelowSmallClock) {
                         LockscreenElement(
                             Smartspace.DWA.SmallClock.Column,
-                            Modifier.padding(horizontal = smartspaceXPadding),
+                            Modifier.dateWeatherGlass(dozing)
+                                .padding(horizontal = smartspaceXPadding),
                         )
                     }
                 }
@@ -136,7 +137,7 @@ constructor(
                 if (shouldDateWeatherBeBelowSmallClock) {
                     LockscreenElement(
                         Smartspace.DWA.SmallClock.Row,
-                        Modifier.padding(horizontal = smartspaceXPadding),
+                        Modifier.dateWeatherGlass(dozing).padding(horizontal = smartspaceXPadding),
                     )
                 }
 
@@ -165,6 +166,7 @@ constructor(
                 return
             }
             val glass = liquidGlassEnabled()
+            val dozing by keyguardInteractor.isDozing.collectAsStateWithLifecycle()
             val shouldDateWeatherBeBelowLargeClock: Boolean by
                 keyguardClockViewModel.shouldDateWeatherBeBelowLargeClock
                     .collectAsStateWithLifecycle()
@@ -186,7 +188,10 @@ constructor(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     if (!shouldDateWeatherBeBelowLargeClock) {
-                        LockscreenElement(Smartspace.DWA.LargeClock.Above)
+                        LockscreenElement(
+                            Smartspace.DWA.LargeClock.Above,
+                            Modifier.dateWeatherGlass(dozing),
+                        )
                     }
 
                     LockscreenElement(
@@ -210,7 +215,6 @@ constructor(
                     modifier = Modifier.fillMaxWidth().weight(1f).keepNaturalHeight(),
                 ) {
                     with(LocalDensity.current) {
-                        val dozing by keyguardInteractor.isDozing.collectAsStateWithLifecycle()
                         LockscreenElement(
                             Clock.Large,
                             Modifier.clockGlass(dozing)
@@ -226,7 +230,8 @@ constructor(
                         // and the notifications below can make room for it.
                         LockscreenElement(
                             Smartspace.DWA.LargeClock.Below,
-                            Modifier.wrapContentHeight(Alignment.Top, unbounded = true)
+                            Modifier.dateWeatherGlass(dozing)
+                                .wrapContentHeight(Alignment.Top, unbounded = true)
                                 .largeClockContentPart(),
                         )
                     }
