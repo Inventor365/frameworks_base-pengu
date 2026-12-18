@@ -134,10 +134,10 @@ fun ContentScope.OverlayShade(
     var width by remember { mutableIntStateOf(0) }
     var windowTop by remember { mutableFloatStateOf(0f) }
     // A large-screen panel floats in its corner like a control centre: only the corner behind it
-    // is blurred, fading out past it. A panel of its own width also drops the card behind its
-    // tiles.
+    // is blurred, fading out past it, and it has no card of its own: the tiles and the
+    // notification cards sit straight on that glass.
     val cornerBackdrop = cornerGlass && !spanWide && !isFullWidth
-    val bareCorner = cornerBackdrop && panelWidth != null
+    val bareCorner = cornerBackdrop
     var panelBounds by remember { androidx.compose.runtime.mutableStateOf(Rect.Zero) }
     androidx.compose.runtime.DisposableEffect(cornerBackdrop) {
         if (cornerBackdrop) com.android.systemui.penguin.CornerGlass.acquire()
