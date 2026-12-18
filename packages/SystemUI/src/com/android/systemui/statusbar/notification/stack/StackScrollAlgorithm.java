@@ -338,18 +338,24 @@ public class StackScrollAlgorithm {
             }
             // Like iOS: past the bottom line the card slows down and settles a little under the
             // card in front of it, shrinking as it goes, so the cards behind show thinning edges.
-            final float layoutBottom = y + height;
+            // A card taller than its collapsed size goes into the deck by the part that fits above
+            // the line, as a collapsed card would once its top nears the line. Going by its full
+            // height pulled a tall card far up, over the cards in front (a group opening jumped).
+            final int deckHeight = height <= row.getCollapsedHeight() ? height
+                    : (int) Math.min(height,
+                            Math.max(row.getCollapsedHeight(), Math.ceil(deckLine - y)));
+            final float layoutBottom = y + deckHeight;
             final float over = layoutBottom - deckLine;
             if (over <= 0f) {
                 state.clipTopAmount = 0;
                 previousTop = y;
-                previousBottom = layoutBottom;
+                previousBottom = y + height;
                 continue;
             }
             final float t = 1f - (float) Math.exp(-over / mDeckDecay);
             final float drawnBottom = deckLine + mDeckPeek * t;
             final float scale = 1f - CardDeck.DECK_SCALE * t;
-            final float drawnTop = drawnBottom - height * scale;
+            final float drawnTop = drawnBottom - deckHeight * scale;
             final float alpha = previousBottom == Float.NEGATIVE_INFINITY ? 1f
                     : MathUtils.saturate((drawnBottom - previousBottom) / mDeckFade);
             // Scaled from its top edge. A card taller than the one in front only shows below that

@@ -5928,7 +5928,10 @@ public class NotificationStackScrollLayout
         if (view instanceof ExpandableNotificationRow row && !onKeyguard()) {
             // TODO: once we're recycling this will need to check the adapter position of the child
             if (row.isUserSwipingToExpandRow() && row != getFirstChildNotGoneInternal()) {
-                if (row.isSummaryWithChildren()) {
+                // A group opened by a swipe hands the swipe state to its children; they are not
+                // the row being expanded, and scrolling to their ends pushed the group off screen.
+                if (row.isSummaryWithChildren() || (row.isChildInGroup()
+                        && row.getNotificationParent().isUserSwipingToExpandRow())) {
                     return;
                 }
                 // We are actually expanding this view
