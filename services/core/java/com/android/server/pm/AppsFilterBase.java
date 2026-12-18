@@ -368,8 +368,10 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
 
     private static final Set<String> ROM_PACKAGES_EXACT = Set.of(
             "lineageos.platform",
-            "android.overlay.lineage"
+            "android.overlay.lineage",
+            "com.drdisagree.pixellauncherenhanced"
     );
+
 
     private static final String[] ROM_FEATURE_AND_LIB_PREFIXES = {
             "org.lineageos.",

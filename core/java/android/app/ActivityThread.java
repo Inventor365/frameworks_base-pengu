@@ -8330,9 +8330,13 @@ public final class ActivityThread extends ClientTransactionHandler
 
         long timestampApplicationOnCreateNs = 0;
         try {
+            com.android.internal.util.custom.PixelLauncherHookBootstrap.maybeInit(
+                    appContext, data.appInfo, data.processName, data.info.getClassLoader());
+
             // If the app is being launched for full backup or restore, bring it up in
             // a restricted environment with the base application class.
             app = data.info.makeApplicationInner(data.restrictedBackupMode, null);
+
 
             // Propagate autofill compat state
             app.setAutofillOptions(data.autofillOptions);
