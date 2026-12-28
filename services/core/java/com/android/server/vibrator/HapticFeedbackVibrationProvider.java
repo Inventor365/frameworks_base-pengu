@@ -35,6 +35,8 @@ import java.io.PrintWriter;
 public final class HapticFeedbackVibrationProvider {
     private static final String TAG = "HapticFeedbackVibrationProvider";
 
+    private static final int ANDROMEDA_HAPTICS_MAX_TAP_MS = 80;
+
     private static final VibrationAttributes TOUCH_VIBRATION_ATTRIBUTES =
             VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH);
     private static final VibrationAttributes PHYSICAL_EMULATION_VIBRATION_ATTRIBUTES =
@@ -234,6 +236,9 @@ public final class HapticFeedbackVibrationProvider {
                 return VibrationEffect.get(VibrationEffect.EFFECT_TICK);
 
             case HapticFeedbackConstants.TEXT_HANDLE_MOVE:
+                return getShortVibration(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 0.65f,
+                        VibrationEffect.EFFECT_TEXTURE_TICK);
+
             case HapticFeedbackConstants.CLOCK_TICK:
             case HapticFeedbackConstants.SEGMENT_FREQUENT_TICK:
                 return VibrationEffect.get(VibrationEffect.EFFECT_TEXTURE_TICK);
@@ -248,6 +253,9 @@ public final class HapticFeedbackVibrationProvider {
                 return VibrationEffect.get(VibrationEffect.EFFECT_TICK, /* fallback= */ false);
 
             case HapticFeedbackConstants.VIRTUAL_KEY:
+                return getShortVibration(VibrationEffect.Composition.PRIMITIVE_QUICK_RISE, 1f,
+                        VibrationEffect.EFFECT_CLICK);
+
             case HapticFeedbackConstants.EDGE_RELEASE:
             case HapticFeedbackConstants.CALENDAR_DATE:
             case HapticFeedbackConstants.CONFIRM:
@@ -258,6 +266,9 @@ public final class HapticFeedbackVibrationProvider {
                 return VibrationEffect.get(VibrationEffect.EFFECT_CLICK);
 
             case HapticFeedbackConstants.LONG_PRESS:
+                return getShortVibration(VibrationEffect.Composition.PRIMITIVE_SLOW_RISE, 0.65f,
+                        VibrationEffect.EFFECT_HEAVY_CLICK);
+
             case HapticFeedbackConstants.LONG_PRESS_POWER_BUTTON:
             case HapticFeedbackConstants.DRAG_START:
             case HapticFeedbackConstants.EDGE_SQUEEZE:
@@ -322,6 +333,20 @@ public final class HapticFeedbackVibrationProvider {
         }
         // fallback for devices without composition support
         return VibrationEffect.get(VibrationEffect.EFFECT_HEAVY_CLICK);
+    }
+
+    /**
+     * AndromedaHaptics gestures: the waveforms HyperOS has for them, which the AndromedaHaptics HAL
+     * plays for rises. Elsewhere rises are sweeps of 150 ms and more, no feedback for a tap, so
+     * anything longer than a tap means another HAL, and the stock effect is used.
+     */
+    @NonNull
+    private VibrationEffect getShortVibration(int primitiveId, float primitiveScale,
+            int predefinedVibrationEffectId) {
+        if (mVibratorInfo.getPrimitiveDuration(primitiveId) > ANDROMEDA_HAPTICS_MAX_TAP_MS) {
+            return VibrationEffect.get(predefinedVibrationEffectId);
+        }
+        return getVibration(primitiveId, primitiveScale, predefinedVibrationEffectId);
     }
 
     @NonNull

@@ -143,6 +143,9 @@ final class VibrationScaler {
     public VibrationEffect scale(@NonNull VibrationEffect effect, int usageHint) {
         float andromedaDrive = mVibrationSettings.getAndromedaHapticsDrive(usageHint);
         if (andromedaDrive > 0) {
+            if (usageHint == VibrationAttributes.USAGE_IME_FEEDBACK) {
+                effect = toKeyboardWaveform(effect);
+            }
             return scaleWithAndromedaDrive(effect, usageHint, andromedaDrive);
         }
 
@@ -186,6 +189,38 @@ final class VibrationScaler {
         for (VibrationEffectSegment segment : composed.getSegments()) {
             if (segment instanceof PrebakedSegment prebaked) {
                 addPrebakedAsPrimitives(prebaked, segments);
+            } else {
+                segments.add(segment);
+            }
+        }
+        return new VibrationEffect.Composed(segments, composed.getRepeatIndex());
+    }
+
+    /**
+     * AndromedaHaptics gestures: gives a key press of any keyboard, like Gboard, the short waveform
+     * HyperOS has for typing, which the HAL plays for a tick. The release stays at half of it, so
+     * that the two can be told apart.
+     */
+    @NonNull
+    private VibrationEffect toKeyboardWaveform(@NonNull VibrationEffect effect) {
+        if (!(effect instanceof VibrationEffect.Composed composed)
+                || composed.getRepeatIndex() >= 0) {
+            return effect;
+        }
+        List<VibrationEffectSegment> segments = new ArrayList<>();
+        for (VibrationEffectSegment segment : composed.getSegments()) {
+            if (segment instanceof PrebakedSegment prebaked
+                    && prebaked.getEffectId() == VibrationEffect.EFFECT_CLICK) {
+                segments.add(new PrebakedSegment(VibrationEffect.EFFECT_TICK,
+                        prebaked.shouldFallback(), prebaked.getEffectStrength()));
+            } else if (segment instanceof PrebakedSegment prebaked
+                    && prebaked.getEffectId() == VibrationEffect.EFFECT_TICK
+                    && mVibrationSettings.isAndromedaHapticsPrebakedAsPrimitives()) {
+                segments.add(new PrimitiveSegment(Composition.PRIMITIVE_TICK, 0.5f, 0));
+            } else if (segment instanceof PrimitiveSegment primitive
+                    && primitive.getPrimitiveId() == Composition.PRIMITIVE_CLICK) {
+                segments.add(new PrimitiveSegment(Composition.PRIMITIVE_TICK,
+                        primitive.getScale(), primitive.getDelay(), primitive.getDelayType()));
             } else {
                 segments.add(segment);
             }
